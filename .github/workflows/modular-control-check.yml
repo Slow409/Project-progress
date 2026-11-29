@@ -28,7 +28,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node --test tests/controlMetrics.test.js
+      - run: node --test tests/*.test.js src/*.test.js
       - run: npm run lint
       - run: npm run build
       - name: Check isolated role policies
