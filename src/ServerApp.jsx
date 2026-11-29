@@ -8,7 +8,7 @@ import { parseProjectXml } from './planImport'
 import { taskOutline } from './taskOutline'
 import { projectArea } from './projectArea'
 import { scheduleStatus, scheduleStatuses, latestReport } from './scheduleStatus'
-import { queueReport, pendingReports, subscribeQueue, syncReports } from './offlineQueue'
+import { createReport, transmitReport, pendingReports, syncReports } from './offlineQueue'
 
 const date = value => value ? new Date(value).toLocaleDateString('de-DE') : '–'
 const checked = result => { if (result.error) throw result.error; return result.data || [] }
@@ -114,7 +114,7 @@ export function ResourceEditor({ resource, project, reload }) {
   </article>
 }
 
-function Report({ task, resources, links, user, owner, synchronize, online }) {
+function Report({ task, resources, links, user, owner, reload, online, isCurrentUser }) {
   const eligible = resources.filter(r => links.some(l => l.task_id === task.id && l.resource_id === r.id) && (owner || (r.auth_user_id === user.id && r.access_enabled)))
   const [percent, setPercent] = useState(0)
   const [comment, setComment] = useState('')
@@ -124,20 +124,27 @@ function Report({ task, resources, links, user, owner, synchronize, online }) {
   const [message, setMessage] = useState('')
   const input = useRef(null)
   const camera = useRef(null)
+  const attempt = useRef(null)
+  const sending = useRef(false)
+  const [retry, setRetry] = useState(false)
   if (task.is_summary || !eligible.length || !task.active) return null
   async function submit(e) {
     const details = e.currentTarget.closest('details')
-    e.preventDefault(); setBusy(true); setMessage('')
+    e.preventDefault()
+    if (sending.current) return
+    if (!navigator.onLine) { setMessage('Keine Verbindung. Nicht gespeichert. Bitte online erneut versuchen.'); return }
+    sending.current = true; setBusy(true); setMessage('')
     try {
-      await queueReport({ project_id: task.project_id, task_id: task.id, resource_id: resourceId || eligible[0].id, author_user_id: user.id, percent_complete: Number(percent), comment: comment.trim() || null }, files, task.name)
-      setComment(''); setFiles([]); setMessage('Lokal gesichert. Ausstehende Übertragung siehe Synchronisierung.')
-      void synchronize()
+      if (!attempt.current) attempt.current = createReport({ project_id: task.project_id, task_id: task.id, resource_id: resourceId || eligible[0].id, author_user_id: user.id, percent_complete: Number(percent), comment: comment.trim() || null }, files, task.name)
+      await transmitReport(supabase, attempt.current, isCurrentUser)
+      attempt.current = null; setRetry(false); setComment(''); setFiles([]); setMessage('Auf dem Server gespeichert.')
+      try { await reload() } catch { setMessage('Auf dem Server gespeichert. Ansicht bei Bedarf aktualisieren.') }
       if (details?.isConnected && details.open) {
         details.open = false
         details.querySelector('summary')?.focus()
       }
-    } catch (error) { setMessage(`Nicht gespeichert. Formular geöffnet lassen und erneut versuchen. ${error.message}`) }
-    finally { setBusy(false) }
+    } catch (error) { setRetry(true); setMessage(`Übertragung nicht vollständig bestätigt. Formular geöffnet lassen und manuell erneut versuchen. ${error.message}`) }
+    finally { sending.current = false; setBusy(false) }
   }
   function pick(e) {
     const selected = Array.from(e.target.files || [])
@@ -149,7 +156,7 @@ function Report({ task, resources, links, user, owner, synchronize, online }) {
     setMessage(''); setFiles([...files, ...selected])
   }
   return <form onSubmit={submit} className="report">
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy || retry}>
       {eligible.length > 1 && <label>Ressource<select value={resourceId || eligible[0].id} onChange={e => setResourceId(e.target.value)}>{eligible.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
       <label>Fortschritt: {percent} %<input type="range" min="0" max="100" value={percent} onChange={e => setPercent(e.target.value)} /></label>
       <label>Kommentar<textarea value={comment} maxLength={10000} onChange={e => setComment(e.target.value)} /></label>
@@ -158,10 +165,12 @@ function Report({ task, resources, links, user, owner, synchronize, online }) {
       {files.map((f,i) => <p key={i}>{f.name} <button type="button" onClick={() => setFiles(files.filter((_,n) => n !== i))}>Entfernen</button></p>)}
     </fieldset>
     <div className="report-actions">
-      <button type="button" className="report-media-action" disabled={busy} onClick={() => camera.current.click()}>Foto aufnehmen</button>
-      <button type="button" className="report-media-action" disabled={busy} onClick={() => input.current.click()}>Fotoarchiv / Dateien</button>
-      <button disabled={busy} type="submit">{busy ? 'Wird gespeichert …' : online ? 'Fortschritt melden' : 'Offline sichern'}</button>
+      <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => camera.current.click()}>Foto aufnehmen</button>
+      <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => input.current.click()}>Fotoarchiv / Dateien</button>
+      <button disabled={busy || !online} type="submit">{busy ? 'Wird gespeichert …' : retry ? 'Übertragung erneut versuchen' : online ? 'Fortschritt melden' : 'Keine Verbindung'}</button>
     </div>
+    {!online && <p role="alert">Offline: Eingaben bleiben nur im geöffneten Formular. Zum Speichern ist Internet erforderlich. Beim Schließen oder Neuladen gehen ungesendete Eingaben verloren.</p>}
+    {retry && <p>Die ursprüngliche Meldung wird beim erneuten Versuch mit derselben ID übertragen, um Duplikate zu vermeiden. Eingaben sind bis zur Bestätigung gesperrt.</p>}
     {message && <p role="status">{message}</p>}
   </form>
 }
@@ -294,7 +303,7 @@ export default function ServerApp() {
   const role = owner ? 'pm' : project?.membershipRole || 'resource'
   const portfolioProjects = useMemo(() => projects.filter(p => p.membershipRole === 'managing'), [projects])
   const navigation = [['dashboard','Dashboard'],['schedule','Terminplanung'],['progress','Fortschritt'],['quality','Qualität'],['reporting','Reporting'],...(canFinance(role) ? [['finance','Controlling']] : []),...(canReadAdmin(role) ? [['management-report','Management Report'],['admin','Administration']] : []),...(portfolioProjects.length ? [['portfolio','Managing Level']] : [])]
-  const activeModule = !online ? 'progress' : navigation.some(([key]) => key === module) ? module : 'dashboard'
+  const activeModule = navigation.some(([key]) => key === module) ? module : 'dashboard'
 
   useEffect(() => {
     if (!supabase) { setReady(true); return }
@@ -336,9 +345,7 @@ export default function ServerApp() {
       } catch(e) { if(active){if (!navigator.onLine || /fetch|network|load failed/i.test(e.message || '')) return; setProjects([]);setProjectId('');setError(e.message)} }
     }
     loadProjects()
-    window.addEventListener('online', loadProjects)
-    const timer=setInterval(loadProjects,60000)
-    return () => { active = false;clearInterval(timer);window.removeEventListener('online', loadProjects) }
+    return () => { active = false }
   }, [session?.user.id])
 
   async function reload() {
@@ -369,7 +376,7 @@ export default function ServerApp() {
       if (currentUser.current !== user) return
       setPending(await pendingReports(user))
       if (result.errors.length) setSyncMessage(result.errors.join(' · '))
-      else setSyncMessage('')
+      else setSyncMessage(result.sent ? `${result.sent} Altmeldung(en) vollständig auf dem Server gespeichert.` : 'Keine Altmeldungen übertragen.')
       if (result.sent) await reloadRef.current?.().catch(e => setSyncMessage(`Übertragung abgeschlossen; Ansicht noch nicht aktualisiert: ${e.message}`))
     } catch(e) { if(currentUser.current === user) setSyncMessage(e.message) }
     finally { syncing.current = false; setSyncBusy(false) }
@@ -382,12 +389,10 @@ export default function ServerApp() {
       try { const items=await pendingReports(user); if(active) setPending(items) }
       catch(e) { if(active) setSyncMessage(`Lokaler Speicher nicht verfügbar: ${e.message}`) }
     }
-    const connected = () => { setOnline(navigator.onLine); if(navigator.onLine) void synchronize(); else setModule('progress') }
-    const unsubscribe = subscribeQueue(refresh)
+    const connected = () => setOnline(navigator.onLine)
     window.addEventListener('online', connected); window.addEventListener('offline', connected)
-    const timer = setInterval(() => { void refresh(); void synchronize() }, 20000)
-    void refresh(); void synchronize()
-    return () => { active=false; unsubscribe(); clearInterval(timer); window.removeEventListener('online',connected); window.removeEventListener('offline',connected) }
+    void refresh() // Only inspect legacy pending reports; never transmit automatically.
+    return () => { active=false; window.removeEventListener('online',connected); window.removeEventListener('offline',connected) }
   }, [session?.user.id])
   useEffect(() => {
     setData({ tasks: [], resources: [], links: [], reports: [], media: [] }); setLoadedProject(''); setExpanded({}); if (session && projectId) setError('')
@@ -408,9 +413,9 @@ export default function ServerApp() {
     <header><div><p className="eyebrow">Mathias Alt</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if(pending.length && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
     <p className="intro">Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.</p>
     {error && <p role="alert" className="error">{error}</p>}
-    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready ? <p>Anmeldung wird geprüft …</p> : !session ? <form className="login" onSubmit={signIn}><h2>Persönlich anmelden</h2>{!online && <p>Offline · Neue Anmeldung nur mit Internet. Bereits gesicherte Meldungen bleiben auf diesem Gerät.</p>}<label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy || !online}>Anmeldelink senden</button><p role="status">{message}</p></form> : <>
+    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready ? <p>Anmeldung wird geprüft …</p> : !session ? <form className="login" onSubmit={signIn}><h2>Persönlich anmelden</h2>{!online && <p>Offline · Neue Anmeldung nur mit Internet.</p>}<label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy || !online}>Anmeldelink senden</button><p role="status">{message}</p></form> : <>
       <p>Angemeldet als <strong>{session.user.email}</strong></p>
-      <section className="sync-panel" aria-label="Synchronisierung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Keine ausstehenden Meldungen'}</div>{!online && <p>Bereits geladene Aufgaben bleiben verfügbar. Nur Fortschrittsmeldungen und Belege können offline gesichert werden.</p>}{pending.length > 0 && <><p>Vorübergehend auf diesem Gerät gespeichert. Browserdaten nicht löschen. Nur auf einem vertrauenswürdigen Gerät verwenden.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Jetzt synchronisieren</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
+      <section className="sync-panel" aria-label="Serververbindung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Zentrale Serverspeicherung'}</div>{!online && <p>Bereits geladene Aufgaben bleiben im Arbeitsspeicher verfügbar. Offline wird nichts gespeichert oder automatisch übertragen.</p>}{pending.length > 0 && <><p>Altbestand aus der vorherigen App-Version. Bitte einmalig manuell übertragen, damit keine früheren Meldungen verloren gehen. Neue Meldungen werden ausschließlich serverseitig gespeichert.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Altbestand übertragen</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
       {!projects.length ? <p>Deinem Konto ist noch kein freigegebenes Projekt zugeordnet. Bitte kontaktiere den Projektmanager.</p> : <>
         <div className="project-bar"><label>Projekt<select disabled={!online} value={projectId} onChange={e => {setLoadedProject('');setProjectId(e.target.value);setModule('dashboard')}}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button disabled={!online} onClick={() => reload().catch(e => setError(e.message))}>Aktualisieren</button><span>{roles[role]}</span></div>
         <nav className="module-nav" aria-label="Anwendungsbereiche">{navigation.map(([key,label])=><button key={key} type="button" disabled={!online && key!=='progress'} aria-pressed={activeModule===key} onClick={()=>setModule(key)}>{label}</button>)}</nav>
@@ -438,7 +443,7 @@ export default function ServerApp() {
               <p>{date(task.plan_start)} – {date(task.plan_finish)} · {latest ? `${latest.percent_complete} % gemeldet` : 'Noch keine Fortschrittsmeldung'}</p>
               <ScheduleSignal task={task} report={latest} now={now} status={statuses.get(task.id)} />
               <p>{data.resources.filter(r => data.links.some(l => l.task_id === task.id && l.resource_id === r.id)).map(r => r.name).join(', ')}</p>
-              {!task.is_summary && !hasChildren && <details><summary>Fortschritt und Belege</summary>{canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} synchronize={synchronize} online={online} />}
+              {!task.is_summary && !hasChildren && <details><summary>Fortschritt und Belege</summary>{canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} />}
                 {reports.map(r => <div className="history" key={r.id}><strong>{r.percent_complete} %</strong> · {new Date(r.created_at).toLocaleString('de-DE')} · {data.resources.find(x => x.id === r.resource_id)?.name}<p className="comment">{r.comment}</p>{data.media.filter(m => m.progress_update_id === r.id).map(m => <Attachment key={m.id} item={m} />)}</div>)}
               </details>}
             </article>
