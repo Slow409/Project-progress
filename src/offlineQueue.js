@@ -1,45 +1,38 @@
-// Only submitted, unsynchronized reports are kept on this device. No project
-// lists, authentication tokens or confirmed reports are persisted here.
-const EVENT = 'project-progress-queue'
+// New reports exist only in memory until server confirmation. The legacy IndexedDB
+// outbox is read solely for a one-time manual recovery of already stored reports.
+const DATABASE = 'project-progress-outbox'
 let opening
 function database() {
-  if (!opening) opening = new Promise((resolve, reject) => {
-    const request = indexedDB.open('project-progress-outbox', 2)
-    request.onupgradeneeded = () => {
-      const store = request.result.objectStoreNames.contains('reports') ? request.transaction.objectStore('reports') : request.result.createObjectStore('reports', { keyPath: 'id' })
-      if (!store.indexNames.contains('user')) store.createIndex('user', 'user')
-    }
+  if (opening) return opening
+  opening = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE)
+    let missing = false
+    request.onupgradeneeded = () => { missing = true; request.transaction.abort() }
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => { opening = null; reject(request.error) }
+    request.onerror = () => { opening = null; if (missing) resolve(null); else reject(request.error) }
   })
   return opening
 }
 async function transaction(mode, operation) {
   const db = await database()
+  if (!db) return []
+  if (!db.objectStoreNames.contains('reports')) return []
   return new Promise((resolve, reject) => {
     const tx = db.transaction('reports', mode)
     const request = operation(tx.objectStore('reports'))
     tx.oncomplete = () => resolve(request.result)
-    tx.onabort = () => reject(tx.error || new Error('Lokale Speicherung fehlgeschlagen'))
+    tx.onabort = () => reject(tx.error || new Error('Altbestand konnte nicht gelesen werden'))
     tx.onerror = () => reject(tx.error)
   })
 }
-export async function queueReport(payload, files, taskName) {
+export function createReport(payload, files, taskName) {
   const id = crypto.randomUUID()
-  const item = { id, user: payload.author_user_id, taskName, payload: { ...payload, id, client_update_id: id, client_created_at: new Date().toISOString() }, files: files.map(file => ({ id: crypto.randomUUID(), name: file.name, file })) }
-  await transaction('readwrite', store => store.add(item))
-  // Best effort: browsers may refuse persistence (e.g. on iOS/private mode).
-  navigator.storage?.persist?.().catch(() => {})
-  window.dispatchEvent(new Event(EVENT))
-  return item
+  return { id, user: payload.author_user_id, taskName, payload: { ...payload, id, client_update_id: id, client_created_at: new Date().toISOString() }, files: files.map(file => ({id: crypto.randomUUID(), name: file.name, file})) }
 }
 export async function pendingReports(user) {
+  if (!globalThis.indexedDB) return []
   const items = await transaction('readonly', store => store.index('user').getAll(user))
   return items.sort((a,b) => a.payload.client_created_at.localeCompare(b.payload.client_created_at))
-}
-export function subscribeQueue(listener) {
-  window.addEventListener(EVENT, listener)
-  return () => window.removeEventListener(EVENT, listener)
 }
 const checked = result => { if (result.error) throw result.error; return result.data }
 const duplicate = error => String(error?.statusCode ?? error?.status) === '409' || error?.code === '23505' || /already exists|duplicate/i.test(error?.message || '')
@@ -89,8 +82,7 @@ export async function syncReports(client, user, stillCurrent) {
         sent++
       } catch (error) { errors.push(`${item.taskName}: ${error.message || 'Übertragung fehlgeschlagen'}`) }
     }
-    window.dispatchEvent(new Event(EVENT))
-    return { sent, errors }
+      return { sent, errors }
   }
   try {
     return navigator.locks ? await navigator.locks.request('project-progress-outbox', { ifAvailable: true }, lock => lock ? run() : {sent:0,errors:[]}) : await run()

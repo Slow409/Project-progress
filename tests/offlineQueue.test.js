@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
-import { queueReport, pendingReports, syncReports, transmitReport } from '../src/offlineQueue.js'
+import { createReport, pendingReports, syncReports, transmitReport } from '../src/offlineQueue.js'
 
 globalThis.window = new EventTarget()
 let online = true
@@ -33,44 +33,55 @@ function server() {
 const input = user => ({author_user_id:user,project_id:'project',task_id:'task',resource_id:'resource',percent_complete:40,comment:'Montage'})
 const always = () => true
 
-test('offline reports persist with original timestamp, attachments and account separation', async () => {
+test('new reports are in memory only and are sent explicitly', async () => {
   online = false
-  const item = await queueReport(input('alice'), [new File(['abc'],'foto.jpg',{type:'image/jpeg'})], 'Montage')
-  const saved = (await pendingReports('alice'))[0]
-  assert.equal(saved.id,item.id)
-  assert.equal(saved.payload.client_created_at,item.payload.client_created_at)
-  assert.equal(saved.files[0].name,'foto.jpg')
-  assert.equal(await saved.files[0].file.text(),'abc')
-  assert.deepEqual(await pendingReports('bob'),[])
-  const s = server()
-  assert.equal((await syncReports(s.client,'alice',always)).sent,0)
+  const item = createReport(input('alice'), [new File(['abc'],'foto.jpg',{type:'image/jpeg'})], 'Montage')
+  assert.deepEqual(await pendingReports('alice'),[])
+  assert.equal((await indexedDB.databases()).length,0)
+  const s=server()
   assert.equal(s.reports.size,0)
   online = true
-  assert.equal((await syncReports(s.client,'alice',always)).sent,1)
+  await transmitReport(s.client,item,always)
   assert.equal(s.reports.size,1)
   assert.equal(s.media.size,1)
   assert.deepEqual(await pendingReports('alice'),[])
 })
 
-test('interruption after uploading a file retries without duplicate report or media', async () => {
-  const s = server(); s.failOnce()
-  const item=await queueReport(input('retry'),[new File(['abc'],'foto.jpg',{type:'image/jpeg'})],'Montage')
-  const first=await syncReports(s.client,'retry',always)
-  assert.equal(first.sent,0);assert.equal(first.errors.length,1)
+test('interrupted direct upload retries without duplicates', async () => {
+  const s=server(); s.failOnce()
+  const item=createReport(input('retry'),[new File(['abc'],'foto.jpg',{type:'image/jpeg'})],'Montage')
+  await assert.rejects(transmitReport(s.client,item,always),/Network disconnected/)
   assert.equal(s.reports.size,1);assert.equal(s.objects.size,1);assert.equal(s.media.size,0)
-  assert.equal((await pendingReports('retry')).length,1)
-  assert.equal((await syncReports(s.client,'retry',always)).sent,1)
-  assert.deepEqual(await pendingReports('retry'),[])
-  await transmitReport(s.client,item)
+  await transmitReport(s.client,item,always)
   assert.equal(s.reports.size,1);assert.equal(s.objects.size,1);assert.equal(s.media.size,1)
+  assert.deepEqual(await pendingReports('retry'),[])
 })
 
-test('server permission failure and changed accounts never discard local records', async () => {
-  const s=server();s.reject()
-  const item=await queueReport(input('blocked'),[],'Montage')
-  const first=await syncReports(s.client,'blocked',always)
-  assert.equal(first.sent,0);assert.equal(first.errors.length,1)
-  assert.equal((await pendingReports('blocked'))[0].id,item.id)
-  await assert.rejects(transmitReport(s.client,item,()=>false),/Anmeldung gewechselt/)
+test('legacy recovery is manual and preserves pending records on failure', async () => {
+  const item=createReport(input('legacy'),[],'Montage')
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open('project-progress-outbox',2)
+    req.onupgradeneeded=()=>req.result.createObjectStore('reports',{keyPath:'id'}).createIndex('user','user')
+    req.onsuccess=()=>resolve(req.result)
+    req.onerror=()=>reject(req.error)
+  })
+  await new Promise((resolve,reject)=>{
+    const tx=db.transaction('reports','readwrite')
+    tx.objectStore('reports').add(item)
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)
+  })
+  db.close()
+  assert.deepEqual(await pendingReports('bob'),[])
+  assert.equal((await pendingReports('legacy'))[0].id,item.id)
+  const s=server(); s.reject()
+  online=false
+  assert.equal((await syncReports(s.client,'legacy',always)).sent,0)
+  online=true
   assert.equal(s.reports.size,0)
+  assert.equal((await syncReports(s.client,'legacy',always)).errors.length,1)
+  assert.equal((await pendingReports('legacy'))[0].id,item.id)
+  await assert.rejects(transmitReport(s.client,item,()=>false),/Anmeldung gewechselt/)
+  const success=server()
+  assert.equal((await syncReports(success.client,'legacy',always)).sent,1)
+  assert.deepEqual(await pendingReports('legacy'),[])
 })
