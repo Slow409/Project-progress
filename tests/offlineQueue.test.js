@@ -59,6 +59,7 @@ test('interrupted direct upload retries without duplicates', async () => {
 
 test('legacy recovery is manual and preserves pending records on failure', async () => {
   const item=createReport(input('legacy'),[],'Montage')
+  item.files.push({id:crypto.randomUUID(),name:'legacy.jpg',type:'image/jpeg',bytes:new Uint8Array([1,2,3]).buffer})
   const db=await new Promise((resolve,reject)=>{
     const req=indexedDB.open('project-progress-outbox',2)
     req.onupgradeneeded=()=>req.result.createObjectStore('reports',{keyPath:'id'}).createIndex('user','user')
@@ -83,5 +84,7 @@ test('legacy recovery is manual and preserves pending records on failure', async
   await assert.rejects(transmitReport(s.client,item,()=>false),/Anmeldung gewechselt/)
   const success=server()
   assert.equal((await syncReports(success.client,'legacy',always)).sent,1)
+  assert.equal(success.media.size,1)
+  assert.equal([...success.objects.values()][0].byteLength,3)
   assert.deepEqual(await pendingReports('legacy'),[])
 })
