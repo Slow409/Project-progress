@@ -117,3 +117,6 @@
  .management-extract .dashboard-scroll { overflow:visible }
  .management-extract ul { margin:4pt 0 }
 }
+.sync-panel { border: 1px solid #9aabc0; background: #f2f6fb; padding: .75rem 1rem; margin: .75rem 0; border-radius: .6rem; color: #20344b; }
+.sync-panel p { margin: .4rem 0; font-size: .9rem; }
+.sync-panel ul { padding-left: 1.4rem; }
