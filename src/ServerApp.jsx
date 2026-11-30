@@ -116,7 +116,7 @@ export function ResourceEditor({ resource, project, reload }) {
   </article>
 }
 
-function Report({ task, resources, links, user, owner, reload, online, isCurrentUser, saveOffline }) {
+function Report({ task, resources, links, user, owner, reload, online, isCurrentUser, saveOffline, unlocked, hasVault, activateVault }) {
   const eligible = resources.filter(r => links.some(l => l.task_id === task.id && l.resource_id === r.id) && (owner || (r.auth_user_id === user.id && r.access_enabled)))
   const [percent, setPercent] = useState(0)
   const [comment, setComment] = useState('')
@@ -129,24 +129,31 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
   const attempt = useRef(null)
   const sending = useRef(false)
   const [retry, setRetry] = useState(false)
+  const [promptOpen, setPromptOpen] = useState(false)
+  const [secret, setSecret] = useState('')
+  const [repeat, setRepeat] = useState('')
   if (task.is_summary || !eligible.length || !task.active) return null
   async function submit(e, local = false) {
     const details = e.currentTarget.closest('details')
     e.preventDefault()
     if (sending.current) return
+    if (local && !unlocked && !promptOpen) { setPromptOpen(true); setMessage(''); return }
+    if (local && !unlocked && (secret.length < 12 || (!hasVault && secret !== repeat))) { setMessage('Bitte mindestens 12 Zeichen eingeben und bei der Einrichtung beide Eingaben prüfen.'); return }
     if (!local && !navigator.onLine) { setMessage('Keine Verbindung. Bitte Offline-Speicher öffnen oder später erneut versuchen.'); return }
     sending.current = true; setBusy(true); setMessage('')
     try {
+      if (local && !unlocked) await activateVault(user.id, secret)
+      if (local) { setSecret(''); setRepeat(''); setPromptOpen(false) }
       if (!attempt.current) attempt.current = createReport({ project_id: task.project_id, task_id: task.id, resource_id: resourceId || eligible[0].id, author_user_id: user.id, percent_complete: Number(percent), comment: comment.trim() || null }, files, task.name)
       if (local) await saveOffline(attempt.current)
       else await transmitReport(supabase, attempt.current, isCurrentUser)
-      attempt.current = null; setRetry(false); setComment(''); setFiles([]); setMessage(local ? 'Verschlüsselt auf diesem Gerät gespeichert. Noch nicht auf dem Server.' : 'Auf dem Server gespeichert.')
+      attempt.current = null; setRetry(false); setComment(''); setFiles([]); setMessage(local ? 'Auf diesem Gerät gesichert · Übertragung ausstehend' : 'Auf dem Server gespeichert.')
       if (!local) try { await reload() } catch { setMessage('Auf dem Server gespeichert. Ansicht bei Bedarf aktualisieren.') }
-      if (details?.isConnected && details.open) {
+      if (!local && details?.isConnected && details.open) {
         details.open = false
         details.querySelector('summary')?.focus()
       }
-    } catch (error) { setRetry(true); setMessage(`${local ? 'Lokale Sicherung nicht bestätigt.' : 'Übertragung nicht vollständig bestätigt.'} Formular geöffnet lassen und manuell erneut versuchen. ${error.message}`) }
+    } catch (error) { setRetry(Boolean(attempt.current)); setMessage(`${local ? 'Lokale Sicherung nicht bestätigt.' : 'Übertragung nicht vollständig bestätigt.'} Formular geöffnet lassen und manuell erneut versuchen. ${error.message}`) }
     finally { sending.current = false; setBusy(false) }
   }
   function pick(e) {
@@ -158,7 +165,7 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
     }
     setMessage(''); setFiles([...files, ...selected])
   }
-  return <form onSubmit={e=>submit(e)} className="report">
+  return <form onSubmit={e=>submit(e,!online || promptOpen)} className="report">
     <fieldset disabled={busy || retry}>
       {eligible.length > 1 && <label>Ressource<select value={resourceId || eligible[0].id} onChange={e => setResourceId(e.target.value)}>{eligible.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
       <label>Fortschritt: {percent} %<input type="range" min="0" max="100" value={percent} onChange={e => setPercent(e.target.value)} /></label>
@@ -170,10 +177,11 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
     <div className="report-actions">
       <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => camera.current.click()}>Foto aufnehmen</button>
       <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => input.current.click()}>Fotoarchiv / Dateien</button>
-      <button disabled={busy || !online} type="submit">{busy ? 'Wird gespeichert …' : retry ? 'Übertragung erneut versuchen' : online ? 'Fortschritt melden' : 'Keine Verbindung'}</button>
-      {saveOffline && <button type="button" disabled={busy} onClick={e=>submit(e,true)}>Verschlüsselt offline sichern</button>}
+      {promptOpen && !unlocked && <fieldset disabled={busy}><legend>{hasVault ? 'Offline-Speicher entsperren' : 'Offline-Speicher einrichten'}</legend><label>Offline-Passphrase<input type="password" autoFocus autoComplete={hasVault ? 'current-password' : 'new-password'} value={secret} onChange={e=>setSecret(e.target.value)} /></label>{!hasVault && <label>Passphrase wiederholen (mindestens 12 Zeichen)<input type="password" autoComplete="new-password" value={repeat} onChange={e=>setRepeat(e.target.value)} /></label>}</fieldset>}
+      <button disabled={busy} type="submit">{busy ? 'Wird gespeichert …' : promptOpen ? 'Bestätigen und offline sichern' : !online ? 'Offline sichern' : retry ? 'Übertragung erneut versuchen' : 'Fortschritt melden'}</button>
+      {online && unlocked && !promptOpen && <button type="button" disabled={busy} onClick={e=>submit(e,true)}>Verschlüsselt offline sichern</button>}
     </div>
-    {!online && <p role="alert">{saveOffline ? 'Offline: Bitte ausdrücklich „Verschlüsselt offline sichern“ wählen.' : 'Offline: Eingaben bleiben nur im geöffneten Formular. Offline-Speicher öffnen oder online senden.'}</p>}
+    {promptOpen && <button type="button" disabled={busy} onClick={()=>{setSecret('');setRepeat('');setPromptOpen(false);setMessage('')}}>Abbrechen</button>}
     {retry && <p>Die ursprüngliche Meldung wird beim erneuten Versuch mit derselben ID übertragen, um Duplikate zu vermeiden. Eingaben sind bis zur Bestätigung gesperrt.</p>}
     {message && <p role="status">{message}</p>}
   </form>
@@ -408,6 +416,13 @@ export default function ServerApp() {
     } catch (e) { if (currentUser.current===user) setVaultMessage(e.message) }
     finally { setVaultBusy(false); setPassphrase(''); setConfirmation('') }
   }
+  async function activateVault(user, password) {
+    const vault = await unlockVault(user,password)
+    if (currentUser.current !== user) throw new Error('Anmeldung gewechselt.')
+    vaultRef.current = vault
+    setUnlocked(true)
+    setHasVault(true)
+  }
   async function saveOffline(item) {
     const vault=vaultRef.current
     const guard=()=>vaultRef.current===vault && currentUser.current===item.user
@@ -521,7 +536,7 @@ export default function ServerApp() {
               <p>{date(task.plan_start)} – {date(task.plan_finish)} · {latest ? `${latest.percent_complete} % gemeldet` : 'Noch keine Fortschrittsmeldung'}</p>
               {!field && <ScheduleSignal task={task} report={latest} now={now} status={statuses.get(task.id)} />}
               <p>{data.resources.filter(r => data.links.some(l => l.task_id === task.id && l.resource_id === r.id)).map(r => r.name).join(', ')}</p>
-              {!task.is_summary && !hasChildren && !data.tasks.some(child => child.parent_task_uid === task.project_task_uid && child.id !== task.id) && <details><summary>{field ? 'Fortschritt melden / Belege' : 'Meldungen und Belege ansehen'}</summary>{field && canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} saveOffline={unlocked ? saveOffline : undefined} />}
+              {!task.is_summary && !hasChildren && !data.tasks.some(child => child.parent_task_uid === task.project_task_uid && child.id !== task.id) && <details><summary>{field ? 'Fortschritt melden / Belege' : 'Meldungen und Belege ansehen'}</summary>{field && canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} saveOffline={saveOffline} unlocked={unlocked} hasVault={hasVault} activateVault={activateVault} />}
                 {reports.map(r => <div className="history" key={r.id}><strong>{r.percent_complete} %</strong> · {new Date(r.created_at).toLocaleString('de-DE')} · {data.resources.find(x => x.id === r.resource_id)?.name}<p className="comment">{r.comment}</p>{data.media.filter(m => m.progress_update_id === r.id).map(m => <Attachment key={m.id} item={m} />)}</div>)}
               </details>}
             </article>
