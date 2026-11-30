@@ -128,3 +128,6 @@
 .field-workspace .report input[type="range"] { min-height: 44px; }
 .field-workspace .report textarea { min-height: 100px; }
 @media(max-width: 600px) { .workspace-switch button { padding-inline: 8px; font-size: 14px; } .field-workspace .project-bar label { min-width: 0; flex-basis: 100%; } }
+
+.resource-view-filter { display: grid; gap: 6px; max-width: 360px; margin: 12px 0; }
+.resource-view-filter select { width: 100%; min-height: 44px; }
