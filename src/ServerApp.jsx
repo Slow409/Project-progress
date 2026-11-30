@@ -9,6 +9,7 @@ import { taskOutline } from './taskOutline'
 import { projectArea } from './projectArea'
 import { scheduleStatus, scheduleStatuses, latestReport } from './scheduleStatus'
 import { createReport, transmitReport, pendingReports, syncReports } from './offlineQueue'
+import { workspaceMode, workspaceNavigation } from './workspaceMode'
 
 const date = value => value ? new Date(value).toLocaleDateString('de-DE') : '–'
 const checked = result => { if (result.error) throw result.error; return result.data || [] }
@@ -284,6 +285,7 @@ export default function ServerApp() {
   const [projects, setProjects] = useState([])
   const [projectId, setProjectId] = useState('')
   const [module, setModule] = useState('dashboard')
+  const [requestedMode, setRequestedMode] = useState(() => new URLSearchParams(location.search).get('view'))
   const [loadedProject, setLoadedProject] = useState('')
   const [data, setData] = useState({ tasks: [], resources: [], links: [], reports: [], media: [] })
   const [expanded, setExpanded] = useState({})
@@ -302,8 +304,19 @@ export default function ServerApp() {
   const owner = Boolean(project && project.owner_user_id === session?.user.id)
   const role = owner ? 'pm' : project?.membershipRole || 'resource'
   const portfolioProjects = useMemo(() => projects.filter(p => p.membershipRole === 'managing'), [projects])
-  const navigation = [['dashboard','Dashboard'],['schedule','Terminplanung'],['progress','Fortschritt'],['quality','Qualität'],['reporting','Reporting'],...(canFinance(role) ? [['finance','Controlling']] : []),...(canReadAdmin(role) ? [['management-report','Management Report'],['admin','Administration']] : []),...(portfolioProjects.length ? [['portfolio','Managing Level']] : [])]
-  const activeModule = navigation.some(([key]) => key === module) ? module : 'dashboard'
+  const mode = workspaceMode(role, requestedMode)
+  const field = mode === 'field'
+  const navigation = workspaceNavigation(role, mode, portfolioProjects.length > 0)
+  const activeModule = navigation.some(([key]) => key === module) ? module : navigation[0][0]
+  function selectWorkspace(next) {
+    if (field && !window.confirm('Zur Projektsteuerung wechseln? Nicht gesendete Formulareingaben gehen verloren.')) return
+    const url = new URL(location.href)
+    url.searchParams.set('view', next)
+    history.replaceState(null, '', url)
+    setRequestedMode(next)
+    setModule(next === 'field' ? 'progress' : 'dashboard')
+    setExpanded({})
+  }
 
   useEffect(() => {
     if (!supabase) { setReady(true); return }
@@ -409,16 +422,17 @@ export default function ServerApp() {
   }
   const rows = taskOutline(data.tasks, expanded)
   const statuses = scheduleStatuses(data.tasks, data.reports, now)
-  return <main className="server-app">
-    <header><div><p className="eyebrow">Mathias Alt</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if(pending.length && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
-    <p className="intro">Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.</p>
+  return <main className={`server-app ${field ? 'field-workspace' : 'control-workspace'}`}>
+    <header><div><p className="eyebrow">Avoid Murphy</p><h1>{project ? (field ? 'Field' : 'Control') : 'Projektfortschritt'}</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if(pending.length && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
+    <p className="intro">{project && field ? 'Aufgaben bearbeiten, Fortschritt und Belege melden.' : 'Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready ? <p>Anmeldung wird geprüft …</p> : !session ? <form className="login" onSubmit={signIn}><h2>Persönlich anmelden</h2>{!online && <p>Offline · Neue Anmeldung nur mit Internet.</p>}<label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy || !online}>Anmeldelink senden</button><p role="status">{message}</p></form> : <>
       <p>Angemeldet als <strong>{session.user.email}</strong></p>
       <section className="sync-panel" aria-label="Serververbindung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Zentrale Serverspeicherung'}</div>{!online && <p>Bereits geladene Aufgaben bleiben im Arbeitsspeicher verfügbar. Offline wird nichts gespeichert oder automatisch übertragen.</p>}{pending.length > 0 && <><p>Altbestand aus der vorherigen App-Version. Bitte einmalig manuell übertragen, damit keine früheren Meldungen verloren gehen. Neue Meldungen werden ausschließlich serverseitig gespeichert.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Altbestand übertragen</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
       {!projects.length ? <p>Deinem Konto ist noch kein freigegebenes Projekt zugeordnet. Bitte kontaktiere den Projektmanager.</p> : <>
         <div className="project-bar"><label>Projekt<select disabled={!online} value={projectId} onChange={e => {setLoadedProject('');setProjectId(e.target.value);setModule('dashboard')}}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button disabled={!online} onClick={() => reload().catch(e => setError(e.message))}>Aktualisieren</button><span>{roles[role]}</span></div>
-        <nav className="module-nav" aria-label="Anwendungsbereiche">{navigation.map(([key,label])=><button key={key} type="button" disabled={!online && key!=='progress'} aria-pressed={activeModule===key} onClick={()=>setModule(key)}>{label}</button>)}</nav>
+        {role === 'pm' && <div className="workspace-switch" aria-label="Arbeitsoberfläche"><button type="button" aria-pressed={field} disabled={syncBusy} onClick={() => !field && selectWorkspace('field')}>Field · Datenerfassung</button><button type="button" aria-pressed={!field} disabled={syncBusy} onClick={() => field && selectWorkspace('control')}>Control · Projektsteuerung</button></div>}
+        {!field && <nav className="module-nav" aria-label="Anwendungsbereiche">{navigation.map(([key,label])=><button key={key} type="button" disabled={!online && key!=='progress'} aria-pressed={activeModule===key} onClick={()=>setModule(key)}>{label}</button>)}</nav>}
         {activeModule==='portfolio' && <Portfolio projects={portfolioProjects} now={now} selectProject={(id,target='dashboard')=>{setLoadedProject(id===projectId?loadedProject:'');setProjectId(id);setModule(target)}} />}
         {activeModule!=='portfolio' && loadedProject!==projectId && <p>Projektdaten werden geladen …</p>}
         {activeModule!=='portfolio' && loadedProject===projectId && <>
@@ -441,9 +455,9 @@ export default function ServerApp() {
             return <article className="task" key={task.id} style={{ marginLeft: `${Math.min(depth, 3) * 12}px` }}>
               <h3>{hasChildren ? <button className="outline-toggle" aria-label={`${task.name} ${open ? 'zuklappen' : 'aufklappen'}`} aria-expanded={open} onClick={() => setExpanded(previous => ({ ...previous, [task.id]: !(previous[task.id] ?? depth === 0) }))}><span aria-hidden="true">{open ? '−' : '+'}</span> {task.wbs} {task.name}</button> : <>{task.wbs} {task.name}</>} {!task.active && '(nicht mehr im Plan)'}</h3>
               <p>{date(task.plan_start)} – {date(task.plan_finish)} · {latest ? `${latest.percent_complete} % gemeldet` : 'Noch keine Fortschrittsmeldung'}</p>
-              <ScheduleSignal task={task} report={latest} now={now} status={statuses.get(task.id)} />
+              {!field && <ScheduleSignal task={task} report={latest} now={now} status={statuses.get(task.id)} />}
               <p>{data.resources.filter(r => data.links.some(l => l.task_id === task.id && l.resource_id === r.id)).map(r => r.name).join(', ')}</p>
-              {!task.is_summary && !hasChildren && <details><summary>Fortschritt und Belege</summary>{canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} />}
+              {!task.is_summary && !hasChildren && <details><summary>{field ? 'Fortschritt melden / Belege' : 'Meldungen und Belege ansehen'}</summary>{field && canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} />}
                 {reports.map(r => <div className="history" key={r.id}><strong>{r.percent_complete} %</strong> · {new Date(r.created_at).toLocaleString('de-DE')} · {data.resources.find(x => x.id === r.resource_id)?.name}<p className="comment">{r.comment}</p>{data.media.filter(m => m.progress_update_id === r.id).map(m => <Attachment key={m.id} item={m} />)}</div>)}
               </details>}
             </article>
