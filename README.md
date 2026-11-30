@@ -4,14 +4,16 @@ Der aktive Einstieg `src/ServerApp.jsx` verwendet Supabase Auth, Postgres mit RL
 
 ## Nutzung
 
+- **Avoid Murphy – Field** (`?view=field`): mobile Aufgabenansicht mit Fortschrittsmeldung, Fotos, Videos und Kommentaren. Ressourcen öffnen ausschließlich Field; der PM kann zwischen Field und Control wechseln.
+- **Avoid Murphy – Control** (`?view=control`): Projektsteuerung, Terminplanung, lesende Aufgabenansicht, Qualität, Reporting und rollenabhängige Administration/Finanzen. Observer, Managing Level und Controlling nutzen Control. Beide Oberflächen verwenden dieselbe Anmeldung und dieselben Serverdaten. Die URL-Auswahl erteilt keine zusätzlichen Rechte.
 - Persönlichen E-Mail-Link anfordern; nur vorhandene Konten sind zugelassen.
 - Projektmanager sehen ihre Projekte, Aufgaben und die Ressourcenverwaltung.
 - Ressourcenbenutzer sehen ausschließlich freigegebene, zugewiesene Aufgaben.
 - In der Ressourcenverwaltung kann der Projektmanager vorhandene Benutzer per E-Mail verbinden oder neue einladen und Ressourcenzugriff sperren/freigeben. Projekteigentümer behalten ihre Eigentümerrechte unabhängig von der Ressourcenfreigabe.
 - Fortschrittsmeldungen mit Kommentaren und bis zu zehn Fotos/Videos (je 50 MB) werden auf dem Server gespeichert. Bei einem Uploadfehler bleibt die Meldung erhalten; nur ausstehende Dateien werden erneut übertragen.
 - Der XML-Import verwendet die vorhandene transaktionale Serverfunktion und erhält Benutzerzuordnungen sowie historische Meldungen. Datumsvorschau vor dem Übernehmen prüfen.
-- Offline: zunächst online anmelden und das Projekt laden. Bei Verbindungsverlust bleiben die geladenen Aufgaben nutzbar. „Offline sichern“ legt Fortschritt, Kommentar und Belege in einer kontobezogenen lokalen Warteschlange (IndexedDB) ab. Bei erneuter Verbindung synchronisiert die geöffnete App automatisch; alternativ „Jetzt synchronisieren“. Die Meldungen bleiben bis zur bestätigten vollständigen Übertragung erhalten, auch nach Schließen des Browsers, sofern dessen Speicher nicht gelöscht oder vom Betriebssystem entfernt wird. Wiederholungen verwenden dieselben Kennungen, der Erfassungszeitpunkt bleibt erhalten.
-- Bestätigte Projektdaten und Sitzungen werden nicht dauerhaft im Browser gespeichert. Nach Neuladen ist ein neuer Anmeldelink erforderlich; ohne Internet ist daher kein neuer Projektzugriff möglich. Die Anwendung selbst kann nach erstmaligem Online-Laden offline geöffnet werden. Die lokale Warteschlange enthält vertrauliche Inhalte bis zur Synchronisierung: nur auf vertrauenswürdigen Geräten nutzen, keine Browserdaten löschen, keinen Privatmodus verwenden. Die frühere Demo darf nicht als Produktionsspeicher verwendet werden.
+- Aktueller Offline-Stand: Geladene Aufgaben sind bei Verbindungsverlust im Arbeitsspeicher sichtbar. Neue Meldungen können ausschließlich online gespeichert werden. Bereits vorhandene lokale Altmeldungen können nach der Anmeldung manuell übertragen werden; keine automatische Synchronisierung. Die Offline-Erfassung für Field ist ein eigener Entwicklungsschritt mit zu prüfendem Schutz lokaler Daten, Wiederholungslogik und Gerätespeicher.
+- Bestätigte Projektdaten und Sitzungen werden nicht dauerhaft im Browser gespeichert. Nach Neuladen ist ein neuer Anmeldelink erforderlich. Die frühere Demo darf nicht als Produktionsspeicher verwendet werden.
 
 `.env.production` enthält ausschließlich die öffentliche Projektadresse und einen Publishable Key. Service-Role-Schlüssel gehören ausschließlich in die Edge-Function-Umgebung.
 
