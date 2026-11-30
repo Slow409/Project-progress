@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
 import { createReport, pendingReports, syncReports, transmitReport } from '../src/offlineQueue.js'
+import { unlockVault, vaultExists, vaultCount, queueFieldReport, syncFieldReports } from '../src/fieldVault.js'
 
 globalThis.window = new EventTarget()
 let online = true
@@ -87,4 +88,85 @@ test('legacy recovery is manual and preserves pending records on failure', async
   assert.equal(success.media.size,1)
   assert.equal([...success.objects.values()][0].byteLength,3)
   assert.deepEqual(await pendingReports('legacy'),[])
+})
+
+test('Field opt-in encrypts metadata and attachments, isolates accounts and retries safely', async () => {
+  const user='field-alice', password='distinct test passphrase'
+  assert.equal(await vaultExists(user),false)
+  const vault=await unlockVault(user,password)
+  assert.equal(await vaultExists(user),true)
+  const item=createReport(input(user),[new File(['secret photo bytes'],'secret.jpg',{type:'image/jpeg'})],'Private task')
+  online=false
+  await queueFieldReport(vault,item)
+  assert.equal(await vaultCount(user),1)
+  assert.equal(await vaultCount('field-bob'),0)
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('avoid-murphy-field-vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})
+  const stored=await new Promise((resolve,reject)=>{const req=db.transaction('reports').objectStore('reports').get(item.id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})
+  db.close()
+  assert.deepEqual(Object.keys(stored).sort(),['files','id','metadata','user'])
+  assert.ok(stored.metadata.ciphertext instanceof ArrayBuffer)
+  assert.ok(stored.files[0].ciphertext instanceof ArrayBuffer)
+  assert.equal(stored.files[0].ciphertext.byteLength, 'secret photo bytes'.length+16)
+  assert.ok(!JSON.stringify(stored).includes('Private task'))
+  await assert.rejects(unlockVault(user,'incorrect passphrase'),/Passphrase ist falsch/)
+  const reopened=await unlockVault(user,password)
+  await assert.rejects(queueFieldReport(reopened,createReport(input('another-user'),[],'Other')),/nicht für dieses Konto/)
+  await assert.rejects(queueFieldReport(reopened,item,()=>false),/nicht für dieses Konto/)
+  const s=server();s.failOnce()
+  assert.equal((await syncFieldReports(s.client,reopened,always)).sent,0)
+  online=true
+  assert.equal((await syncFieldReports(s.client,reopened,always)).errors.length,1)
+  assert.equal(await vaultCount(user),1)
+  assert.equal((await syncFieldReports(s.client,reopened,always)).sent,1)
+  assert.equal(await vaultCount(user),0)
+  assert.equal(s.reports.size,1);assert.equal(s.objects.size,1);assert.equal(s.media.size,1)
+  assert.equal(s.reports.get(item.id).client_created_at,item.payload.client_created_at)
+  assert.equal(new TextDecoder().decode([...s.objects.values()][0]),'secret photo bytes')
+})
+
+test('Field retains denied reports and never sends another account’s queue', async () => {
+  const alice=await unlockVault('denied-alice','test passphrase alice')
+  const bob=await unlockVault('denied-bob','test passphrase bob')
+  const a=createReport(input(alice.user),[],'Alice task')
+  const b=createReport(input(bob.user),[],'Bob task')
+  await queueFieldReport(alice,a);await queueFieldReport(bob,b)
+  const denied=server();denied.reject()
+  online=true
+  assert.equal((await syncFieldReports(denied.client,alice,always)).errors.length,1)
+  assert.equal(await vaultCount(alice.user),1)
+  assert.equal(denied.reports.size,0)
+  const valid=server()
+  assert.equal((await syncFieldReports(valid.client,bob,always)).sent,1)
+  assert.deepEqual([...valid.reports.keys()],[b.id])
+  assert.equal(await vaultCount(alice.user),1)
+  assert.equal((await syncFieldReports(valid.client,alice,always)).sent,1)
+})
+
+test('Field pauses during account change and confirms the same report on retry', async () => {
+  const vault=await unlockVault('switch-user','test passphrase switch')
+  const item=createReport(input(vault.user),[new File(['video'],'clip.mp4',{type:'video/mp4'})],'Video task')
+  await queueFieldReport(vault,item)
+  const s=server();let current=true
+  const original=s.client.storage.from
+  s.client.storage.from=(...args)=>{const bucket=original(...args);return {...bucket,async upload(...uploadArgs){const result=await bucket.upload(...uploadArgs);current=false;return result}}}
+  assert.equal((await syncFieldReports(s.client,vault,()=>current)).sent,0)
+  assert.equal(await vaultCount(vault.user),1)
+  assert.equal(s.reports.size,1);assert.equal(s.objects.size,1);assert.equal(s.media.size,0)
+  s.client.storage.from=original;current=true
+  assert.equal((await syncFieldReports(s.client,vault,()=>current)).sent,1)
+  assert.equal(await vaultCount(vault.user),0)
+  assert.equal(s.reports.size,1);assert.equal(s.objects.size,1);assert.equal(s.media.size,1)
+  assert.equal([...s.media.values()][0].media_type,'video')
+})
+
+test('Field concurrent synchronization does not send duplicate reports or attachments', async () => {
+  const vault=await unlockVault('parallel-user','test passphrase parallel')
+  const item=createReport(input(vault.user),[new File(['picture'],'photo.jpg',{type:'image/jpeg'}),new File(['video'],'video.mp4',{type:'video/mp4'})],'Multiple attachments')
+  await queueFieldReport(vault,item);await queueFieldReport(vault,item)
+  assert.equal(await vaultCount(vault.user),1)
+  const s=server()
+  const result=await Promise.all([syncFieldReports(s.client,vault,always),syncFieldReports(s.client,vault,always)])
+  assert.equal(result.reduce((sum,r)=>sum+r.sent,0),1)
+  assert.equal(s.reports.size,1);assert.equal(s.objects.size,2);assert.equal(s.media.size,2)
+  assert.equal(await vaultCount(vault.user),0)
 })
