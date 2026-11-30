@@ -9,6 +9,7 @@ import { taskOutline } from './taskOutline'
 import { projectArea } from './projectArea'
 import { scheduleStatus, scheduleStatuses, latestReport } from './scheduleStatus'
 import { createReport, transmitReport, pendingReports, syncReports } from './offlineQueue'
+import { vaultExists, unlockVault, vaultCount, queueFieldReport, syncFieldReports } from './fieldVault'
 import { workspaceMode, workspaceNavigation, defaultWorkspaceModule, tasksForResource } from './workspaceMode'
 
 const date = value => value ? new Date(value).toLocaleDateString('de-DE') : '–'
@@ -115,7 +116,7 @@ export function ResourceEditor({ resource, project, reload }) {
   </article>
 }
 
-function Report({ task, resources, links, user, owner, reload, online, isCurrentUser }) {
+function Report({ task, resources, links, user, owner, reload, online, isCurrentUser, saveOffline }) {
   const eligible = resources.filter(r => links.some(l => l.task_id === task.id && l.resource_id === r.id) && (owner || (r.auth_user_id === user.id && r.access_enabled)))
   const [percent, setPercent] = useState(0)
   const [comment, setComment] = useState('')
@@ -129,22 +130,23 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
   const sending = useRef(false)
   const [retry, setRetry] = useState(false)
   if (task.is_summary || !eligible.length || !task.active) return null
-  async function submit(e) {
+  async function submit(e, local = false) {
     const details = e.currentTarget.closest('details')
     e.preventDefault()
     if (sending.current) return
-    if (!navigator.onLine) { setMessage('Keine Verbindung. Nicht gespeichert. Bitte online erneut versuchen.'); return }
+    if (!local && !navigator.onLine) { setMessage('Keine Verbindung. Bitte Offline-Speicher öffnen oder später erneut versuchen.'); return }
     sending.current = true; setBusy(true); setMessage('')
     try {
       if (!attempt.current) attempt.current = createReport({ project_id: task.project_id, task_id: task.id, resource_id: resourceId || eligible[0].id, author_user_id: user.id, percent_complete: Number(percent), comment: comment.trim() || null }, files, task.name)
-      await transmitReport(supabase, attempt.current, isCurrentUser)
-      attempt.current = null; setRetry(false); setComment(''); setFiles([]); setMessage('Auf dem Server gespeichert.')
-      try { await reload() } catch { setMessage('Auf dem Server gespeichert. Ansicht bei Bedarf aktualisieren.') }
+      if (local) await saveOffline(attempt.current)
+      else await transmitReport(supabase, attempt.current, isCurrentUser)
+      attempt.current = null; setRetry(false); setComment(''); setFiles([]); setMessage(local ? 'Verschlüsselt auf diesem Gerät gespeichert. Noch nicht auf dem Server.' : 'Auf dem Server gespeichert.')
+      if (!local) try { await reload() } catch { setMessage('Auf dem Server gespeichert. Ansicht bei Bedarf aktualisieren.') }
       if (details?.isConnected && details.open) {
         details.open = false
         details.querySelector('summary')?.focus()
       }
-    } catch (error) { setRetry(true); setMessage(`Übertragung nicht vollständig bestätigt. Formular geöffnet lassen und manuell erneut versuchen. ${error.message}`) }
+    } catch (error) { setRetry(true); setMessage(`${local ? 'Lokale Sicherung nicht bestätigt.' : 'Übertragung nicht vollständig bestätigt.'} Formular geöffnet lassen und manuell erneut versuchen. ${error.message}`) }
     finally { sending.current = false; setBusy(false) }
   }
   function pick(e) {
@@ -156,7 +158,7 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
     }
     setMessage(''); setFiles([...files, ...selected])
   }
-  return <form onSubmit={submit} className="report">
+  return <form onSubmit={e=>submit(e)} className="report">
     <fieldset disabled={busy || retry}>
       {eligible.length > 1 && <label>Ressource<select value={resourceId || eligible[0].id} onChange={e => setResourceId(e.target.value)}>{eligible.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
       <label>Fortschritt: {percent} %<input type="range" min="0" max="100" value={percent} onChange={e => setPercent(e.target.value)} /></label>
@@ -169,8 +171,9 @@ function Report({ task, resources, links, user, owner, reload, online, isCurrent
       <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => camera.current.click()}>Foto aufnehmen</button>
       <button type="button" className="report-media-action" disabled={busy || retry} onClick={() => input.current.click()}>Fotoarchiv / Dateien</button>
       <button disabled={busy || !online} type="submit">{busy ? 'Wird gespeichert …' : retry ? 'Übertragung erneut versuchen' : online ? 'Fortschritt melden' : 'Keine Verbindung'}</button>
+      {saveOffline && <button type="button" disabled={busy} onClick={e=>submit(e,true)}>Verschlüsselt offline sichern</button>}
     </div>
-    {!online && <p role="alert">Offline: Eingaben bleiben nur im geöffneten Formular. Zum Speichern ist Internet erforderlich. Beim Schließen oder Neuladen gehen ungesendete Eingaben verloren.</p>}
+    {!online && <p role="alert">{saveOffline ? 'Offline: Bitte ausdrücklich „Verschlüsselt offline sichern“ wählen.' : 'Offline: Eingaben bleiben nur im geöffneten Formular. Offline-Speicher öffnen oder online senden.'}</p>}
     {retry && <p>Die ursprüngliche Meldung wird beim erneuten Versuch mit derselben ID übertragen, um Duplikate zu vermeiden. Eingaben sind bis zur Bestätigung gesperrt.</p>}
     {message && <p role="status">{message}</p>}
   </form>
@@ -302,6 +305,14 @@ export default function ServerApp() {
   const [syncBusy, setSyncBusy] = useState(false)
   const reloadRef = useRef(null)
   const syncing = useRef(false)
+  const vaultRef = useRef(null)
+  const [unlocked, setUnlocked] = useState(false)
+  const [hasVault, setHasVault] = useState(false)
+  const [fieldPending, setFieldPending] = useState(0)
+  const [vaultBusy, setVaultBusy] = useState(false)
+  const [passphrase, setPassphrase] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [vaultMessage, setVaultMessage] = useState('')
   const project = projects.find(p => p.id === projectId)
   const owner = Boolean(project && project.owner_user_id === session?.user.id)
   const role = owner ? 'pm' : project?.membershipRole || 'resource'
@@ -334,6 +345,7 @@ export default function ServerApp() {
       if (!active) return
       if (currentUser.current !== (value?.user.id || null)) {
         currentUser.current = value?.user.id || null
+        vaultRef.current = null; setUnlocked(false); setHasVault(false); setFieldPending(0); setPassphrase(''); setConfirmation(''); setVaultMessage('')
         setPending([]); setSyncMessage('')
         generation.current++; setData({ tasks: [], resources: [], links: [], reports: [], media: [] }); setProjects([]); setProjectId(''); setLoadedProject(''); setModule(null)
       }
@@ -382,6 +394,49 @@ export default function ServerApp() {
     setData({tasks:tasks.map(task=>({...task,project_area:areas.get(task.id)})),resources,links,reports:chronologicalReports,media});setLoadedProject(projectId)
   }
   useEffect(() => { reloadRef.current = reload })
+  async function openOffline(e) {
+    e.preventDefault()
+    const user = currentUser.current
+    if (!user || (!hasVault && passphrase !== confirmation)) { setVaultMessage('Die Passphrasen stimmen nicht überein.'); return }
+    setVaultBusy(true); setVaultMessage('')
+    try {
+      const vault = await unlockVault(user,passphrase)
+      const count = await vaultCount(user)
+      if (currentUser.current !== user) return
+      vaultRef.current=vault; setUnlocked(true); setHasVault(true); setFieldPending(count)
+      setVaultMessage('Offline-Speicher geöffnet. Nur ausdrücklich gesicherte Meldungen werden lokal gespeichert.')
+    } catch (e) { if (currentUser.current===user) setVaultMessage(e.message) }
+    finally { setVaultBusy(false); setPassphrase(''); setConfirmation('') }
+  }
+  async function saveOffline(item) {
+    const vault=vaultRef.current
+    const guard=()=>vaultRef.current===vault && currentUser.current===item.user
+    await queueFieldReport(vault,item,guard)
+    const count=await vaultCount(item.user)
+    if (guard()) { setFieldPending(count); setVaultMessage('Meldung lokal gesichert. Noch nicht auf dem Server.'); }
+  }
+  async function synchronizeField() {
+    const vault=vaultRef.current
+    if (!vault || syncing.current || !navigator.onLine) return
+    const guard=()=>vaultRef.current===vault && currentUser.current===vault.user
+    syncing.current=true; setSyncBusy(true)
+    try {
+      const result=await syncFieldReports(supabase,vault,guard)
+      const count=await vaultCount(vault.user)
+      if (!guard()) return
+      setFieldPending(count)
+      setVaultMessage(result.errors.length ? `${result.sent} übertragen. Ausstehende Meldungen bleiben gespeichert: ${result.errors.join(' · ')}` : `${result.sent} Meldung(en) vollständig übertragen.`)
+      if (result.sent) await reloadRef.current?.().catch(()=>{if(guard())setVaultMessage('Übertragung abgeschlossen. Ansicht bitte aktualisieren.')})
+    } catch(e) { if (guard()) setVaultMessage(e.message) }
+    finally { syncing.current=false; setSyncBusy(false) }
+  }
+  useEffect(() => {
+    const user=session?.user.id
+    if (!user || !globalThis.indexedDB) return
+    let active=true
+    Promise.all([vaultExists(user),vaultCount(user)]).then(([exists,count])=>{if(active){setHasVault(exists);setFieldPending(count)}}).catch(e=>{if(active)setVaultMessage(`Offline-Speicher nicht verfügbar: ${e.message}`)})
+    return ()=>{active=false}
+  },[session?.user.id])
   async function synchronize() {
     const user = currentUser.current
     if (!user || syncing.current || !navigator.onLine) return
@@ -426,12 +481,17 @@ export default function ServerApp() {
   const rows = taskOutline(visibleTasks, expanded)
   const statuses = scheduleStatuses(data.tasks, data.reports, now)
   return <main className={`server-app ${field ? 'field-workspace' : 'control-workspace'}`}>
-    <header><div><p className="eyebrow">Avoid Murphy</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if(pending.length && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
+    <header><div><p className="eyebrow">Avoid Murphy</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if((pending.length || fieldPending) && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
     <p className="intro">{project && field ? 'Aufgaben bearbeiten, Fortschritt und Belege melden.' : 'Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready ? <p>Anmeldung wird geprüft …</p> : !session ? <form className="login" onSubmit={signIn}><h2>Persönlich anmelden</h2>{!online && <p>Offline · Neue Anmeldung nur mit Internet.</p>}<label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy || !online}>Anmeldelink senden</button><p role="status">{message}</p></form> : <>
       <p>Angemeldet als <strong>{session.user.email}</strong></p>
-      <section className="sync-panel" aria-label="Serververbindung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Zentrale Serverspeicherung'}</div>{!online && <p>Bereits geladene Aufgaben bleiben im Arbeitsspeicher verfügbar. Offline wird nichts gespeichert oder automatisch übertragen.</p>}{pending.length > 0 && <><p>Altbestand aus der vorherigen App-Version. Bitte einmalig manuell übertragen, damit keine früheren Meldungen verloren gehen. Neue Meldungen werden ausschließlich serverseitig gespeichert.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Altbestand übertragen</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
+      {(field || fieldPending > 0) && <section className="sync-panel" aria-label="Verschlüsselter Offline-Speicher">
+        <strong>Offline-Erfassung · {fieldPending} ausstehend</strong>
+        {unlocked ? <><p>Speicher geöffnet. Meldungen werden nur nach ausdrücklichem Sichern lokal abgelegt.</p><div className="actions"><button type="button" disabled={!online || syncBusy || !fieldPending} onClick={()=>void synchronizeField()}>Jetzt synchronisieren</button><button type="button" disabled={syncBusy} onClick={()=>{vaultRef.current=null;setUnlocked(false);setVaultMessage('Offline-Speicher gesperrt.')}}>Speicher sperren</button></div></> : <details><summary>{hasVault ? 'Offline-Speicher entsperren' : 'Offline-Erfassung aktivieren (optional)'}</summary><p>Nur auf einem vertrauenswürdigen Gerät. Ausstehende Meldungen werden verschlüsselt gespeichert; bei Verlust der Passphrase sind sie nicht wiederherstellbar. Nach einem Neustart ist eine Online-Anmeldung erforderlich.</p><form onSubmit={openOffline}><label>Separate Offline-Passphrase<input type="password" autoComplete={hasVault?'current-password':'new-password'} minLength={12} required value={passphrase} onChange={e=>setPassphrase(e.target.value)}/></label>{!hasVault && <label>Passphrase wiederholen<input type="password" autoComplete="new-password" minLength={12} required value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></label>}<button disabled={vaultBusy}>{vaultBusy?'Wird geöffnet …':hasVault?'Entsperren':'Aktivieren'}</button></form></details>}
+        {vaultMessage && <p role="status">{vaultMessage}</p>}
+      </section>}
+      <section className="sync-panel" aria-label="Serververbindung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Zentrale Serverspeicherung'}</div>{!online && <p>Bereits geladene Aufgaben bleiben im Arbeitsspeicher verfügbar. Nur ausdrücklich gesicherte Meldungen werden verschlüsselt lokal gespeichert.</p>}{pending.length > 0 && <><p>Altbestand aus der vorherigen App-Version. Bitte einmalig manuell übertragen, damit keine früheren Meldungen verloren gehen. Dieser unverschlüsselte Altbestand wird getrennt von neuen verschlüsselten Meldungen übertragen.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Altbestand übertragen</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
       {!projects.length ? <p>Deinem Konto ist noch kein freigegebenes Projekt zugeordnet. Bitte kontaktiere den Projektmanager.</p> : <>
         <div className="project-bar"><label>Projekt<select disabled={!online} value={projectId} onChange={e => {setLoadedProject('');setProjectId(e.target.value);setModule(null)}}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button disabled={!online} onClick={() => reload().catch(e => setError(e.message))}>Aktualisieren</button><span>{roles[role]}</span></div>
         {role === 'pm' && <div className="workspace-switch" aria-label="Arbeitsoberfläche"><button type="button" aria-pressed={field} disabled={syncBusy} onClick={() => !field && selectWorkspace('field')}>Datenerfassung</button><button type="button" aria-pressed={!field} disabled={syncBusy} onClick={() => field && selectWorkspace('control')}>Projektsteuerung</button></div>}
@@ -461,7 +521,7 @@ export default function ServerApp() {
               <p>{date(task.plan_start)} – {date(task.plan_finish)} · {latest ? `${latest.percent_complete} % gemeldet` : 'Noch keine Fortschrittsmeldung'}</p>
               {!field && <ScheduleSignal task={task} report={latest} now={now} status={statuses.get(task.id)} />}
               <p>{data.resources.filter(r => data.links.some(l => l.task_id === task.id && l.resource_id === r.id)).map(r => r.name).join(', ')}</p>
-              {!task.is_summary && !hasChildren && !data.tasks.some(child => child.parent_task_uid === task.project_task_uid && child.id !== task.id) && <details><summary>{field ? 'Fortschritt melden / Belege' : 'Meldungen und Belege ansehen'}</summary>{field && canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} />}
+              {!task.is_summary && !hasChildren && !data.tasks.some(child => child.parent_task_uid === task.project_task_uid && child.id !== task.id) && <details><summary>{field ? 'Fortschritt melden / Belege' : 'Meldungen und Belege ansehen'}</summary>{field && canReport(role) && <Report key={task.id} task={task} resources={data.resources} links={data.links} user={session.user} owner={owner} reload={reload} online={online} isCurrentUser={() => currentUser.current === session.user.id} saveOffline={unlocked ? saveOffline : undefined} />}
                 {reports.map(r => <div className="history" key={r.id}><strong>{r.percent_complete} %</strong> · {new Date(r.created_at).toLocaleString('de-DE')} · {data.resources.find(x => x.id === r.resource_id)?.name}<p className="comment">{r.comment}</p>{data.media.filter(m => m.progress_update_id === r.id).map(m => <Attachment key={m.id} item={m} />)}</div>)}
               </details>}
             </article>
