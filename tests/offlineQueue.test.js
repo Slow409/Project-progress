@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
 import { createReport, pendingReports, syncReports, transmitReport } from '../src/offlineQueue.js'
-import { unlockVault, vaultExists, vaultCount, queueFieldReport, syncFieldReports } from '../src/fieldVault.js'
+import { unlockVault, vaultExists, vaultCount, queueFieldReport, syncFieldReports, prepareFieldSnapshot, openFieldSnapshot, forgetFieldSnapshot } from '../src/fieldVault.js'
 
 globalThis.window = new EventTarget()
 let online = true
@@ -169,4 +169,31 @@ test('Field concurrent synchronization does not send duplicate reports or attach
   assert.equal(result.reduce((sum,r)=>sum+r.sent,0),1)
   assert.equal(s.reports.size,1);assert.equal(s.objects.size,2);assert.equal(s.media.size,2)
   assert.equal(await vaultCount(vault.user),0)
+})
+
+test('Prepared project reopens without network, filters resource tasks, expires and preserves queued reports', async () => {
+  const user='restart-resource', email='restart@example.test', password='restart passphrase safe', now=Date.now()
+  const vault=await unlockVault(user,password)
+  const project={id:'p',name:'Private project',owner_user_id:'pm',finance:12345}
+  const data={tasks:[{id:'summary',project_id:'p',project_task_uid:1,active:true,is_summary:true,name:'Summary'},{id:'mine',project_id:'p',project_task_uid:2,parent_task_uid:1,active:true,name:'My task',cost:9000},{id:'other',project_id:'p',project_task_uid:3,parent_task_uid:1,active:true,name:'Other task'}],resources:[{id:'r',project_id:'p',name:'Mine',auth_user_id:user,access_enabled:true},{id:'x',project_id:'p',name:'Other',auth_user_id:'other',access_enabled:true}],links:[{task_id:'mine',resource_id:'r'},{task_id:'other',resource_id:'x'}],reports:[{comment:'Private history'}]}
+  await assert.rejects(prepareFieldSnapshot(vault,email,project,data,'observer'),/nicht vorbereitet/)
+  await assert.rejects(prepareFieldSnapshot(vault,email,project,data,'pm'),/Projektberechtigung/)
+  await prepareFieldSnapshot(vault,email,project,data,'resource',always,now)
+  online=false
+  await assert.rejects(openFieldSnapshot('unknown@example.test',password,now),/Kein vorbereitetes/)
+  await assert.rejects(openFieldSnapshot(email,'incorrect passphrase',now),/Passphrase ist falsch/)
+  const reopened=await openFieldSnapshot(email.toUpperCase(),password,now)
+  assert.deepEqual(reopened.snapshot.tasks.map(t=>t.id),['summary','mine'])
+  assert.deepEqual(reopened.snapshot.resources.map(r=>r.id),['r'])
+  assert.ok(!JSON.stringify(reopened.snapshot).includes('Private history'))
+  assert.ok(!JSON.stringify(reopened.snapshot).includes('9000'))
+  const item=createReport(input(user),[new File(['offline evidence'],'proof.jpg',{type:'image/jpeg'})],'Offline task')
+  await queueFieldReport(reopened.vault,item)
+  await assert.rejects(openFieldSnapshot(email,password,now+7*86400000),/abgelaufen/)
+  await forgetFieldSnapshot(email,user)
+  assert.equal(await vaultCount(user),1)
+  await assert.rejects(openFieldSnapshot(email,password,now),/Kein vorbereitetes/)
+  online=true
+  const s=server()
+  assert.equal((await syncFieldReports(s.client,vault,always)).sent,1)
 })

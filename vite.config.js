@@ -1,17 +1,28 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { createHash } from 'node:crypto'
 
-// Retire previously installed offline workers; do not cache new content.
-function retireOfflineShell() {
-  return { name: 'retire-offline-shell', apply: 'build', generateBundle() {
+// Only cache the public, versioned application shell, never API responses or media.
+function offlineShell() {
+  return { name: 'offline-shell', apply: 'build', generateBundle(_options,bundle) {
+    const assets=Object.keys(bundle).filter(name=>name.startsWith('assets/') || name==='index.html')
+    const version=createHash('sha256').update(JSON.stringify(assets.sort())).digest('hex').slice(0,16)
     this.emitFile({ type:'asset', fileName:'sw.js', source: `
-self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-self.addEventListener('activate', event => event.waitUntil((async () => {
-  const keys = await caches.keys();
-  await Promise.all(keys.filter(key => key.startsWith('project-progress-shell-')).map(key => caches.delete(key)));
-  await self.registration.unregister();
-})()));
+const CACHE='project-progress-shell-${version}';
+const BASE=new URL(self.registration.scope);
+const INDEX=new URL('index.html',BASE).href;
+const FILES=${JSON.stringify(assets.filter(name=>name!=='index.html'))}.map(name=>new URL(name,BASE).href);
+self.addEventListener('install', event => event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll([INDEX,...FILES]);await self.skipWaiting()})()));
+self.addEventListener('activate', event => event.waitUntil((async()=>{await Promise.all((await caches.keys()).filter(key=>key.startsWith('project-progress-shell-')&&key!==CACHE).map(key=>caches.delete(key)));await self.clients.claim()})()));
+self.addEventListener('fetch', event=>{
+  const req=event.request;const url=new URL(req.url);
+  if(req.method!=='GET'||url.origin!==BASE.origin)return;
+  if(req.mode==='navigate'&&(url.pathname===BASE.pathname||url.pathname===new URL(INDEX).pathname)){
+    event.respondWith(fetch(req).catch(()=>caches.open(CACHE).then(c=>c.match(INDEX))));return;
+  }
+  if(FILES.includes(url.href))event.respondWith(caches.open(CACHE).then(c=>c.match(req)).then(hit=>hit||fetch(req)));
+});
 ` })
   } }
 }
-export default defineConfig({plugins:[react(),retireOfflineShell()],base:'/Project-progress/'})
+export default defineConfig({plugins:[react(),offlineShell()],base:'/Project-progress/'})
