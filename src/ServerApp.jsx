@@ -52,18 +52,21 @@ function PlanImport({ project, reload }) {
   return <details className="panel"><summary>MS-Project-Plan aktualisieren</summary><p>Wähle den XML-Plan für „{project.name}“. Fehlende Vorgänge werden als inaktiv markiert; Meldungen bleiben erhalten.</p><input type="file" accept=".xml" disabled={busy} onChange={preview} aria-label="MS-Project-XML auswählen" />{plan && <div><p><strong>{plan.name}</strong>: {plan.tasks.length} Vorgänge, {plan.resources.length} Ressourcen, {plan.assignments.length} Zuordnungen.</p><p>Prüfe, dass die Datei zum ausgewählten Projekt gehört.</p><ul>{plan.tasks.slice(0,12).map(t => <li key={t.msProjectUid}>{t.wbs} {t.text} · {t.planStart} – {t.planFinish}</li>)}</ul><div className="plan-import-actions" aria-busy={busy}><button type="button" className="plan-import-confirm" disabled={busy} onClick={apply}>{busy ? 'Plan wird übernommen …' : 'Plan für dieses Projekt übernehmen'}</button><button type="button" className="plan-import-cancel" disabled={busy} onClick={() => { setPlan(null); setMessage('Import abgebrochen. Der Projektplan wurde nicht geändert.'); setImportFailed(false) }}>Abbrechen</button></div></div>}{message && <p className={importFailed ? 'error' : 'plan-import-message'} role={importFailed ? 'alert' : 'status'}>{message}</p>}</details>
 }
 
+const linkButtonStyle = sent => ({ backgroundColor: sent ? '#a7e77d' : '#f59e0b', borderColor: sent ? '#65a645' : '#d97706', color: '#243247', ...(sent ? { opacity: 1 } : {}) })
+
 export function ResourceEditor({ resource, project, reload }) {
   const [email, setEmail] = useState(resource.email || '')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [cooldown, setCooldown] = useState(0)
+  const [linkSent, setLinkSent] = useState(false)
   useEffect(() => {
     if (!cooldown) return
     const timer = setTimeout(() => setCooldown(value => Math.max(0, value - 1)), 1000)
     return () => clearTimeout(timer)
   }, [cooldown])
   async function sendLogin() {
-    setBusy(true); setMessage('')
+    setBusy(true); setMessage(''); setLinkSent(false)
     try {
       const result = await supabase.functions.invoke('invite-resource', { body: { action: 'send_login', project_id: project.id, resource_id: resource.id } })
       if (result.error || result.data?.error) {
@@ -84,13 +87,13 @@ export function ResourceEditor({ resource, project, reload }) {
         if (code === 'email_rate_limit') setCooldown(60)
         throw new Error(messages[code] || 'Der Anmeldelink konnte nicht gesendet werden. Bitte Verbindung und Anmeldung prüfen.')
       }
-      setCooldown(60)
+      setCooldown(60); setLinkSent(true)
       setMessage('Neuer Anmeldelink versendet. Bitte den neuesten Link im Postfach verwenden. Vorhandene Meldungen bleiben erhalten.')
     } catch (error) { setMessage(error.message) }
     finally { setBusy(false) }
   }
   async function save(invite) {
-    setBusy(true); setMessage('')
+    setBusy(true); setMessage(''); setLinkSent(false)
     try {
       if (invite) {
         const result = await supabase.functions.invoke('invite-resource', { body: { project_id: project.id, resource_id: resource.id, email } })
@@ -111,7 +114,7 @@ export function ResourceEditor({ resource, project, reload }) {
     <label>E-Mail für {resource.name}<input type="email" value={email} disabled={busy || Boolean(resource.auth_user_id)} onChange={e => setEmail(e.target.value)} /></label>
     {!resource.auth_user_id && <button disabled={busy || !email.includes('@')} onClick={() => save(true)}>Benutzer verbinden / einladen</button>}
     {resource.auth_user_id && <button disabled={busy} onClick={() => save(false)}>{resource.access_enabled ? 'Zugriff sperren' : 'Zugriff freigeben'}</button>}
-    {resource.auth_user_id && <button type="button" disabled={busy || !resource.access_enabled || cooldown > 0} onClick={sendLogin}>{cooldown ? `Erneut senden in ${cooldown} s` : 'Neuen Anmeldelink senden'}</button>}
+    {resource.auth_user_id && <button type="button" disabled={busy || !resource.access_enabled || cooldown > 0} style={linkButtonStyle(linkSent)} onClick={sendLogin}>{linkSent && cooldown ? `✓ Link gesendet (${cooldown} s)` : linkSent ? '✓ Link gesendet · erneut senden' : cooldown ? `Erneut senden in ${cooldown} s` : 'Neuen Anmeldelink senden'}</button>}
     {resource.auth_user_id && !resource.access_enabled && <p>Zum Senden eines Anmeldelinks zuerst den Zugriff freigeben.</p>}
     {message && <p role="status">{message}</p>}
   </article>
@@ -331,6 +334,7 @@ export default function ServerApp() {
     return () => clearInterval(timer)
   }, [])
   const [session, setSession] = useState(null)
+  const [loginSent, setLoginSent] = useState(false)
   const [ready, setReady] = useState(false)
   const [email, setEmail] = useState('')
   const [projects, setProjects] = useState([])
@@ -394,6 +398,7 @@ export default function ServerApp() {
       if (!active) return
       if (currentUser.current !== (value?.user.id || null)) {
         currentUser.current = value?.user.id || null
+        setLoginSent(false)
         vaultRef.current = null; setUnlocked(false); setHasVault(false); setFieldPending(0); setPassphrase(''); setConfirmation(''); setVaultMessage(''); setOfflineReady(null)
         setPending([]); setSyncMessage('')
         generation.current++; setData({ tasks: [], resources: [], links: [], reports: [], media: [] }); setProjects([]); setProjectId(''); setLoadedProject(''); setModule(null)
@@ -550,9 +555,10 @@ export default function ServerApp() {
   }, [projectId, session?.user.id, role])
 
   async function signIn(e) {
-    e.preventDefault(); setBusy(true); setError(''); setMessage('')
+    e.preventDefault(); setBusy(true); setError(''); setMessage(''); setLoginSent(false)
     try {
       checked(await supabase.auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}${import.meta.env.BASE_URL}` } }))
+      setLoginSent(true)
       setMessage('Bitte öffne den neuen Anmeldelink aus deinem E-Mail-Postfach.')
     } catch (e) { setError(e.message) } finally { setBusy(false) }
   }
@@ -563,7 +569,7 @@ export default function ServerApp() {
     <header><div><p className="eyebrow">Avoid Murphy</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if((pending.length || fieldPending) && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
     <p className="intro">{project && field ? 'Aufgaben bearbeiten, Fortschritt und Belege melden.' : 'Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
-    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready && online ? <p>Anmeldung wird geprüft …</p> : !session ? <><OfflineStart online={online}/>{online && <form className="login" onSubmit={signIn}><h2>Persönlich online anmelden</h2><label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy}>Anmeldelink senden</button><p role="status">{message}</p></form>}</> : <>
+    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready && online ? <p>Anmeldung wird geprüft …</p> : !session ? <><OfflineStart online={online}/>{online && <form className="login" onSubmit={signIn}><h2>Persönlich online anmelden</h2><label>E-Mail-Adresse<input type="email" required value={email} disabled={busy} onChange={e => { setEmail(e.target.value); setLoginSent(false); setMessage('') }} autoComplete="email" /></label><button disabled={busy} style={linkButtonStyle(loginSent)}>{busy ? 'Anmeldelink wird gesendet …' : loginSent ? '✓ Anmeldelink gesendet' : 'Anmeldelink senden'}</button><p role="status">{message}</p></form>}</> : <>
       <p>Angemeldet als <strong>{session.user.email}</strong></p>
       {(field || owner || fieldPending > 0) && <section className="sync-panel" aria-label="Verschlüsselter Offline-Speicher">
         <strong>Offline-Erfassung · {fieldPending} ausstehend</strong>
