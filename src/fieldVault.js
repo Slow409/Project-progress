@@ -90,12 +90,16 @@ export async function prepareFieldSnapshot(vault, email, project, data, role, st
   const encrypted=await seal(vault.key,encode(JSON.stringify(snapshot)),`snapshot:${locator}:${vault.user}`)
   if (!stillCurrent()) throw new Error('Anmeldung oder Projekt gewechselt.')
   await transaction('snapshots','readwrite',store=>store.put({locator,user:vault.user,encrypted}))
+  // Read back and decrypt before confirming. A successful unlock alone cannot prove preparation.
+  const stored=await transaction('snapshots','readonly',store=>store.get(locator))
+  const verified=stored?.user===vault.user && JSON.parse(decode(await unseal(vault.key,stored.encrypted,`snapshot:${locator}:${vault.user}`)))
+  if (!verified || verified.project.id!==project.id || verified.preparedAt!==now || !stillCurrent()) throw new Error('Offline-Projekt konnte nicht bestätigt werden.')
   return snapshot
 }
 export async function openFieldSnapshot(email,password,now=Date.now()) {
   const locator=await snapshotLocator(email)
   const record=await transaction('snapshots','readonly',store=>store.get(locator))
-  if (!record || !await vaultExists(record.user)) throw new Error('Kein vorbereitetes Offline-Projekt für dieses Konto.')
+  if (!record || !await vaultExists(record.user)) throw new Error('Kein vorbereitetes Offline-Projekt für dieses Konto. Bitte einmal online anmelden, Projekt wählen und Offline-Speicher aktivieren oder entsperren, bis „Offline-Start bereit“ erscheint.')
   const vault=await unlockVault(record.user,password)
   const snapshot=JSON.parse(decode(await unseal(vault.key,record.encrypted,`snapshot:${locator}:${vault.user}`)))
   if (snapshot.user!==vault.user || !['pm','resource'].includes(snapshot.role) || now<snapshot.preparedAt || now>=snapshot.expiresAt) throw new Error('Offline-Freigabe abgelaufen. Bitte online neu vorbereiten. Gesicherte Meldungen bleiben erhalten.')

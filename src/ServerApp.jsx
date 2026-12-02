@@ -11,6 +11,7 @@ import { scheduleStatus, scheduleStatuses, latestReport } from './scheduleStatus
 import { createReport, transmitReport, pendingReports, syncReports } from './offlineQueue'
 import { vaultExists, unlockVault, vaultCount, queueFieldReport, syncFieldReports, prepareFieldSnapshot, openFieldSnapshot, forgetFieldSnapshot } from './fieldVault'
 import { workspaceMode, workspaceNavigation, defaultWorkspaceModule, tasksForResource } from './workspaceMode'
+import { verifyOfflineShell } from './offlineReady'
 
 const date = value => value ? new Date(value).toLocaleDateString('de-DE') : '–'
 const checked = result => { if (result.error) throw result.error; return result.data || [] }
@@ -219,7 +220,7 @@ function OfflineStart({ online }) {
     if (guard()) {setCount(pending);setMessage('Meldung verschlüsselt auf diesem Gerät gesichert.')}
   }
   function lock(){active.current=null;setOpened(null);setExpanded({});setMessage('Offline-Speicher gesperrt.')}
-  if (!opened) return <details className="panel" open={!online || undefined}><summary>Offline-Projekt öffnen</summary><p>Nur für zuvor online vorbereitete Aufgaben. Keine Serveranmeldung erforderlich; die Offline-Passphrase entsperrt die lokale Kopie.</p><form onSubmit={open}><label>E-Mail-Adresse<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label>Offline-Passphrase<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={12} /></label><button disabled={busy}>{busy?'Wird geöffnet …':'Offline öffnen'}</button></form>{message && <p role="status">{message}</p>}</details>
+  if (!opened) return <details className="panel" open={!online || undefined}><summary>Offline-Projekt öffnen</summary><p>Nur für zuvor online vorbereitete Aufgaben. Verwende dieselbe E-Mail-Adresse und die selbst vergebene Offline-Passphrase. Kein Anmeldelink nötig.</p><form onSubmit={open}><label>E-Mail-Adresse<input type="email" autoComplete="email" autoCapitalize="none" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label>Offline-Passphrase<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={12} /></label><button disabled={busy}>{busy?'Wird geöffnet …':'Offline öffnen'}</button></form>{message && <p role="status">{message}</p>}</details>
   const {snapshot}=opened
   return <section className="panel"><h2>{snapshot.project.name} – Offline-Datenerfassung</h2><p>Planstand {new Date(snapshot.preparedAt).toLocaleString('de-DE')}; gültig bis {new Date(snapshot.expiresAt).toLocaleString('de-DE')}. Keine Live-Daten.</p><p role="status">{count} Meldung(en) ausstehend. {online?'Zum Übertragen Offline-Ansicht sperren und mit demselben Konto online anmelden.':'Nach Rückkehr der Verbindung online anmelden und synchronisieren.'}</p><button onClick={lock}>Offline-Ansicht sperren</button>{message && <p role="status">{message}</p>}
     {taskOutline(snapshot.tasks,expanded).map(({task,depth,hasChildren,open})=><article className="task" key={task.id} style={{marginLeft:Math.min(depth,3)*12}}><h3>{hasChildren?<button className="outline-toggle" onClick={()=>setExpanded(prev=>({...prev,[task.id]:!open}))} aria-expanded={open}>{open?'−':'+'} {task.wbs} {task.name}</button>:<>{task.wbs} {task.name}</>}</h3><p>{date(task.plan_start)} – {date(task.plan_finish)}</p>{!hasChildren && !task.is_summary && <details><summary>Fortschritt offline melden / Belege</summary><Report task={task} resources={snapshot.resources} links={snapshot.links} user={{id:snapshot.user}} owner={snapshot.role==='pm'} online={false} unlocked hasVault saveOffline={save} /></details>}</article>)}
@@ -360,6 +361,7 @@ export default function ServerApp() {
   const [passphrase, setPassphrase] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [vaultMessage, setVaultMessage] = useState('')
+  const [offlineReady, setOfflineReady] = useState(null)
   const project = projects.find(p => p.id === projectId)
   const owner = Boolean(project && project.owner_user_id === session?.user.id)
   const role = owner ? 'pm' : project?.membershipRole || 'resource'
@@ -392,7 +394,7 @@ export default function ServerApp() {
       if (!active) return
       if (currentUser.current !== (value?.user.id || null)) {
         currentUser.current = value?.user.id || null
-        vaultRef.current = null; setUnlocked(false); setHasVault(false); setFieldPending(0); setPassphrase(''); setConfirmation(''); setVaultMessage('')
+        vaultRef.current = null; setUnlocked(false); setHasVault(false); setFieldPending(0); setPassphrase(''); setConfirmation(''); setVaultMessage(''); setOfflineReady(null)
         setPending([]); setSyncMessage('')
         generation.current++; setData({ tasks: [], resources: [], links: [], reports: [], media: [] }); setProjects([]); setProjectId(''); setLoadedProject(''); setModule(null)
       }
@@ -453,7 +455,9 @@ export default function ServerApp() {
       const count = await vaultCount(user)
       if (currentUser.current !== user) return
       vaultRef.current=vault; setUnlocked(true); setHasVault(true); setFieldPending(count)
-      setVaultMessage('Offline-Speicher geöffnet. Du kannst das Projekt jetzt zusätzlich für den Offline-Start vorbereiten.')
+      setVaultMessage('Offline-Speicher geöffnet.')
+      if (navigator.onLine && project && canReport(role)) await prepareOfflineProject(vault)
+      else if (!navigator.onLine) setVaultMessage('Offline-Speicher geöffnet. Für einen Neustart bitte einmal online vorbereiten.')
     } catch (e) { if (currentUser.current===user) setVaultMessage(e.message) }
     finally { setVaultBusy(false); setPassphrase(''); setConfirmation('') }
   }
@@ -463,6 +467,7 @@ export default function ServerApp() {
     vaultRef.current = vault
     setUnlocked(true)
     setHasVault(true)
+    if (navigator.onLine && project && canReport(role)) await prepareOfflineProject(vault)
   }
   async function saveOffline(item) {
     const vault=vaultRef.current
@@ -471,19 +476,23 @@ export default function ServerApp() {
     const count=await vaultCount(item.user)
     if (guard()) { setFieldPending(count); setVaultMessage('Meldung lokal gesichert. Noch nicht auf dem Server.'); }
   }
-  async function prepareOfflineProject() {
-    const vault=vaultRef.current, user=session?.user, selected=project
-    if (!vault || !user || !selected || !online || !canReport(role)) return
-    setVaultBusy(true);setVaultMessage('Projekt wird für Offline-Start vorbereitet …')
+  async function prepareOfflineProject(vault=vaultRef.current) {
+    const user=session?.user, selected=project
+    if (!vault || !user || !selected || !navigator.onLine || !canReport(role)) return
+    const initialGeneration=generation.current
+    const identityCurrent=()=>currentUser.current===user.id && vaultRef.current===vault
+    setVaultBusy(true);setOfflineReady({projectId:selected.id,state:'loading'});setVaultMessage('Projekt und App werden für Offline-Start vorbereitet …')
     try {
-      if (!navigator.serviceWorker?.controller) throw new Error('Offline-App noch nicht bereit. Bitte online die Seite neu laden und erneut versuchen.')
+      await verifyOfflineShell()
+      if (!identityCurrent() || generation.current!==initialGeneration) throw new Error('Projekt oder Anmeldung gewechselt. Bitte das aktuelle Projekt erneut vorbereiten.')
       const currentData=await reload()
-      if (!currentData || currentUser.current!==user.id || vaultRef.current!==vault) throw new Error('Projekt oder Anmeldung gewechselt.')
+      if (!currentData || !identityCurrent()) throw new Error('Projekt oder Anmeldung gewechselt.')
       const currentGeneration=generation.current
-      const guard=()=>currentUser.current===user.id && vaultRef.current===vault && generation.current===currentGeneration
+      const guard=()=>identityCurrent() && generation.current===currentGeneration
       const prepared=await prepareFieldSnapshot(vault,user.email,selected,currentData,role,guard)
-      if (guard()) setVaultMessage(`Offline-Start bereit: ${prepared.project.name}. Gültig bis ${new Date(prepared.expiresAt).toLocaleString('de-DE')}. Bei Neustart E-Mail und Offline-Passphrase verwenden.`)
-    } catch(e){setVaultMessage(e.message)} finally {setVaultBusy(false)}
+      await verifyOfflineShell()
+      if (guard()) {setOfflineReady({projectId:selected.id,state:'ready',expiresAt:prepared.expiresAt});setVaultMessage('Bei Neustart „Offline-Projekt öffnen“, E-Mail und Offline-Passphrase verwenden.')}
+    } catch(e){if(identityCurrent()){setOfflineReady({projectId:selected.id,state:'error'});setVaultMessage(e.message)}} finally {setVaultBusy(false)}
   }
   async function synchronizeField() {
     const vault=vaultRef.current
@@ -554,12 +563,13 @@ export default function ServerApp() {
     <header><div><p className="eyebrow">Avoid Murphy</p><h1>Projektfortschritt</h1></div>{session && <button disabled={syncBusy} onClick={async () => { if((pending.length || fieldPending) && !window.confirm('Ausstehende Meldungen bleiben auf diesem Gerät. Bitte später mit demselben Konto anmelden und synchronisieren. Trotzdem abmelden?')) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>Abmelden</button>}</header>
     <p className="intro">{project && field ? 'Aufgaben bearbeiten, Fortschritt und Belege melden.' : 'Projekte, Fortschritte und Belege werden zentral auf dem Server gespeichert.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
-    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready ? <p>Anmeldung wird geprüft …</p> : !session ? <><OfflineStart online={online}/><form className="login" onSubmit={signIn}><h2>Persönlich anmelden</h2>{!online && <p>Offline · Neue Serveranmeldung nur mit Internet.</p>}<label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy || !online}>Anmeldelink senden</button><p role="status">{message}</p></form></> : <>
+    {!supabase ? <p role="alert">Die Serververbindung ist noch nicht konfiguriert. Bitte die Projektverwaltung kontaktieren.</p> : !ready && online ? <p>Anmeldung wird geprüft …</p> : !session ? <><OfflineStart online={online}/>{online && <form className="login" onSubmit={signIn}><h2>Persönlich online anmelden</h2><label>E-Mail-Adresse<input type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" /></label><button disabled={busy}>Anmeldelink senden</button><p role="status">{message}</p></form>}</> : <>
       <p>Angemeldet als <strong>{session.user.email}</strong></p>
-      {(field || fieldPending > 0) && <section className="sync-panel" aria-label="Verschlüsselter Offline-Speicher">
+      {(field || owner || fieldPending > 0) && <section className="sync-panel" aria-label="Verschlüsselter Offline-Speicher">
         <strong>Offline-Erfassung · {fieldPending} ausstehend</strong>
-        {unlocked ? <><p>Speicher geöffnet. Meldungen werden nur nach ausdrücklichem Sichern lokal abgelegt.</p><div className="actions"><button type="button" disabled={!online || syncBusy || !fieldPending} onClick={()=>void synchronizeField()}>Jetzt synchronisieren</button><button type="button" disabled={syncBusy} onClick={()=>{vaultRef.current=null;setUnlocked(false);setVaultMessage('Offline-Speicher gesperrt.')}}>Speicher sperren</button></div></> : <details><summary>{hasVault ? 'Offline-Speicher entsperren' : 'Offline-Erfassung aktivieren (optional)'}</summary><p>Nur auf einem vertrauenswürdigen Gerät. Ausstehende Meldungen werden verschlüsselt gespeichert; bei Verlust der Passphrase sind sie nicht wiederherstellbar. Für Offline-Neustart das Projekt ausdrücklich vorbereiten.</p><form onSubmit={openOffline}><label>Separate Offline-Passphrase<input type="password" autoComplete={hasVault?'current-password':'new-password'} minLength={12} required value={passphrase} onChange={e=>setPassphrase(e.target.value)}/></label>{!hasVault && <label>Passphrase wiederholen<input type="password" autoComplete="new-password" minLength={12} required value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></label>}<button disabled={vaultBusy}>{vaultBusy?'Wird geöffnet …':hasVault?'Entsperren':'Aktivieren'}</button></form></details>}
-        {unlocked && canReport(role) && <div className="actions"><button type="button" disabled={!online || vaultBusy || syncBusy || loadedProject!==projectId} onClick={prepareOfflineProject}>Projekt für Offline-Start vorbereiten</button><button type="button" disabled={vaultBusy || syncBusy} onClick={async()=>{try{await forgetFieldSnapshot(session.user.email,session.user.id);setVaultMessage('Offline-Projekt entfernt. Ausstehende Meldungen bleiben erhalten.')}catch(e){setVaultMessage(e.message)}}}>Offline-Projekt entfernen</button></div>}
+        {unlocked ? <><p>Speicher geöffnet. Meldungen werden nur nach ausdrücklichem Sichern lokal abgelegt.</p><div className="actions"><button type="button" disabled={!online || syncBusy || !fieldPending} onClick={()=>void synchronizeField()}>Jetzt synchronisieren</button><button type="button" disabled={syncBusy || vaultBusy} onClick={()=>{vaultRef.current=null;setUnlocked(false);setOfflineReady(null);setVaultMessage('Offline-Speicher gesperrt.')}}>Speicher sperren</button></div></> : <details><summary>{hasVault ? 'Offline-Speicher entsperren' : 'Offline-Erfassung aktivieren'}</summary><p>Nur auf einem vertrauenswürdigen Gerät. Beim Online-Aktivieren oder Entsperren wird das ausgewählte Projekt automatisch verschlüsselt für den Offline-Start vorbereitet. Passphrase sicher aufbewahren.</p><form onSubmit={openOffline}><label>Separate Offline-Passphrase<input type="password" autoComplete={hasVault?'current-password':'new-password'} minLength={12} required value={passphrase} onChange={e=>setPassphrase(e.target.value)}/></label>{!hasVault && <label>Passphrase wiederholen<input type="password" autoComplete="new-password" minLength={12} required value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></label>}<button disabled={vaultBusy || (online && !project)}>{vaultBusy?'Wird vorbereitet …':hasVault?'Entsperren und vorbereiten':'Aktivieren und vorbereiten'}</button></form></details>}
+        {canReport(role) && project && <p role="status" className={`offline-readiness ${offlineReady?.projectId===projectId && offlineReady.state==='ready' && now.getTime()<offlineReady.expiresAt?'offline-ready':''}`}><strong>{offlineReady?.projectId===projectId && offlineReady.state==='ready' && now.getTime()<offlineReady.expiresAt?`🟢 Offline-Start bereit: ${project.name} (bis ${new Date(offlineReady.expiresAt).toLocaleString('de-DE')})`:offlineReady?.projectId===projectId && offlineReady.state==='loading'?'🟡 Offline-Start wird vorbereitet …':'🔴 Offline-Start nicht bestätigt'}</strong></p>}
+        {unlocked && canReport(role) && <div className="actions"><button type="button" disabled={!online || vaultBusy || syncBusy || loadedProject!==projectId} onClick={()=>void prepareOfflineProject()}>Offline-Projekt aktualisieren / erneut prüfen</button><button type="button" disabled={vaultBusy || syncBusy} onClick={async()=>{try{await forgetFieldSnapshot(session.user.email,session.user.id);setOfflineReady(null);setVaultMessage('Offline-Projekt entfernt. Ausstehende Meldungen bleiben erhalten.')}catch(e){setVaultMessage(e.message)}}}>Offline-Projekt entfernen</button></div>}
         {vaultMessage && <p role="status">{vaultMessage}</p>}
       </section>}
       <section className="sync-panel" aria-label="Serververbindung"><div role="status"><strong>{online ? 'Online' : 'Offline'}</strong> · {syncBusy ? 'Übertragung läuft' : pending.length ? `${pending.length} Meldung(en) ausstehend` : 'Zentrale Serverspeicherung'}</div>{!online && <p>Bereits geladene Aufgaben bleiben im Arbeitsspeicher verfügbar. Nur ausdrücklich gesicherte Meldungen werden verschlüsselt lokal gespeichert.</p>}{pending.length > 0 && <><p>Altbestand aus der vorherigen App-Version. Bitte einmalig manuell übertragen, damit keine früheren Meldungen verloren gehen. Dieser unverschlüsselte Altbestand wird getrennt von neuen verschlüsselten Meldungen übertragen.</p><details><summary>Ausstehende Meldungen ({pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString('de-DE')} · {item.files.length} Belege</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>Altbestand übertragen</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
