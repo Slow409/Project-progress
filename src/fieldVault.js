@@ -1,4 +1,4 @@
-// Only explicitly queued, unconfirmed reports are stored. No session or project cache.
+// Only explicitly queued reports and explicitly prepared field snapshots are stored. No session cache.
 import { transmitReport } from './offlineQueue.js'
 
 const DB = 'avoid-murphy-field-vault'
@@ -8,10 +8,13 @@ const random = length => crypto.getRandomValues(new Uint8Array(length))
 let opening
 function database() {
   if (!opening) opening = new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 1)
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('accounts', { keyPath: 'user' })
-      request.result.createObjectStore('reports', { keyPath: 'id' }).createIndex('user', 'user')
+    const request = indexedDB.open(DB, 2)
+    request.onupgradeneeded = event => {
+      if (event.oldVersion < 1) {
+        request.result.createObjectStore('accounts', { keyPath: 'user' })
+        request.result.createObjectStore('reports', { keyPath: 'id' }).createIndex('user', 'user')
+      }
+      if (event.oldVersion < 2) request.result.createObjectStore('snapshots', { keyPath: 'locator' })
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => { opening = null; reject(request.error) }
@@ -58,6 +61,50 @@ export async function unlockVault(user, password) {
 }
 export async function vaultCount(user) {
   return transaction('reports','readonly',store=>store.index('user').count(user))
+}
+const snapshotLifetime = 7 * 24 * 60 * 60 * 1000
+async function snapshotLocator(email) {
+  const hash = await crypto.subtle.digest('SHA-256',encode(email.trim().toLowerCase()))
+  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+}
+const pick = (row, fields) => Object.fromEntries(fields.map(field=>[field,row[field]]))
+export async function prepareFieldSnapshot(vault, email, project, data, role, stillCurrent = () => true, now = Date.now()) {
+  if (!vault || !email || !project?.id || !['pm','resource'].includes(role) || !stillCurrent()) throw new Error('Offline-Projekt kann nicht vorbereitet werden.')
+  const owner = role === 'pm' && project.owner_user_id === vault.user
+  if (role === 'pm' && !owner) throw new Error('Projektberechtigung fehlt.')
+  const resources = data.resources.filter(r=>r.project_id===project.id && (owner || (r.auth_user_id===vault.user && r.access_enabled)))
+  const resourceIds = new Set(resources.map(r=>r.id))
+  const available = data.tasks.filter(t=>t.project_id===project.id && t.active)
+  const byUid = new Map(available.map(t=>[t.project_task_uid,t]))
+  const links = data.links.filter(l=>resourceIds.has(l.resource_id))
+  const linked = new Set(links.map(l=>l.task_id))
+  const included = new Set(available.filter(t=>!t.is_summary && linked.has(t.id)).map(t=>t.id))
+  for (const t of available) if (included.has(t.id)) {
+    let parent=byUid.get(t.parent_task_uid)
+    while (parent && !included.has(parent.id)) { included.add(parent.id); parent=byUid.get(parent.parent_task_uid) }
+  }
+  const tasks=available.filter(t=>included.has(t.id)).map(t=>pick(t,['id','project_id','project_task_uid','parent_task_uid','wbs','name','active','is_summary','plan_start','plan_finish']))
+  if (!tasks.length) throw new Error('Keine freigegebenen Aufgaben für Offline-Erfassung vorhanden.')
+  const snapshot={user:vault.user,project:pick(project,['id','name']),role,preparedAt:now,expiresAt:now+snapshotLifetime,tasks,resources:resources.map(r=>pick(r,['id','name','auth_user_id','access_enabled'])),links:links.filter(l=>included.has(l.task_id)).map(l=>pick(l,['task_id','resource_id']))}
+  const locator=await snapshotLocator(email)
+  const encrypted=await seal(vault.key,encode(JSON.stringify(snapshot)),`snapshot:${locator}:${vault.user}`)
+  if (!stillCurrent()) throw new Error('Anmeldung oder Projekt gewechselt.')
+  await transaction('snapshots','readwrite',store=>store.put({locator,user:vault.user,encrypted}))
+  return snapshot
+}
+export async function openFieldSnapshot(email,password,now=Date.now()) {
+  const locator=await snapshotLocator(email)
+  const record=await transaction('snapshots','readonly',store=>store.get(locator))
+  if (!record || !await vaultExists(record.user)) throw new Error('Kein vorbereitetes Offline-Projekt für dieses Konto.')
+  const vault=await unlockVault(record.user,password)
+  const snapshot=JSON.parse(decode(await unseal(vault.key,record.encrypted,`snapshot:${locator}:${vault.user}`)))
+  if (snapshot.user!==vault.user || !['pm','resource'].includes(snapshot.role) || now<snapshot.preparedAt || now>=snapshot.expiresAt) throw new Error('Offline-Freigabe abgelaufen. Bitte online neu vorbereiten. Gesicherte Meldungen bleiben erhalten.')
+  return {vault,snapshot}
+}
+export async function forgetFieldSnapshot(email,user) {
+  const locator=await snapshotLocator(email)
+  const record=await transaction('snapshots','readonly',store=>store.get(locator))
+  if (record?.user===user) await transaction('snapshots','readwrite',store=>store.delete(locator))
 }
 export async function queueFieldReport(vault, item, stillCurrent = () => true) {
   if (!vault || vault.user !== item.user || item.payload.author_user_id !== vault.user || !stillCurrent()) throw new Error('Offline-Speicher nicht für dieses Konto geöffnet.')

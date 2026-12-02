@@ -8,13 +8,6 @@ createRoot(document.getElementById('root')).render(
   </StrictMode>,
 )
 
-// Retire only this application's old offline service worker and shell cache.
-if ('serviceWorker' in navigator) {
-  const scope = new URL(import.meta.env.BASE_URL, location.origin).href
-  navigator.serviceWorker.getRegistrations().then(registrations =>
-    Promise.all(registrations.filter(r => r.scope === scope).map(r => r.unregister()))
-  ).catch(() => {})
-}
-if ('caches' in globalThis) {
-  caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('project-progress-shell-')).map(k => caches.delete(k)))).catch(() => {})
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`,{scope:import.meta.env.BASE_URL}).catch(()=>{})
 }
