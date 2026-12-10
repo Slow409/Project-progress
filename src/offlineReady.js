@@ -1,6 +1,6 @@
 // A controller alone is not proof of offline readiness (it may be an older worker).
 export async function verifyOfflineShell({serviceWorker=globalThis.navigator?.serviceWorker,Channel=globalThis.MessageChannel,timeout=5000}={}) {
-  if (!serviceWorker || !Channel) throw new Error('Offline-Start benötigt einen unterstützten Browser. Bitte die App in Safari oder Chrome öffnen.')
+  if (!serviceWorker || !Channel) throw new Error('Offline startup requires a supported browser. Open the app in Safari or Chrome.')
   // On the first visit registration/claim can still be in progress.
   if (!serviceWorker.controller && serviceWorker.addEventListener) await new Promise(resolve=>{
     let timer
@@ -10,16 +10,16 @@ export async function verifyOfflineShell({serviceWorker=globalThis.navigator?.se
     if(serviceWorker.controller)done()
   })
   const controller=serviceWorker.controller
-  if (!controller) throw new Error('Offline-App noch nicht geladen. Bitte online neu laden und erneut entsperren.')
+  if (!controller) throw new Error('The offline app has not loaded yet. Reload while online and unlock it again.')
   const channel=new Channel()
   try {
     const result=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(new Error('Offline-App noch nicht vollständig vorbereitet. Bitte online neu laden und erneut entsperren.')),timeout)
+      const timer=setTimeout(()=>reject(new Error('Offline startup is not fully prepared. Reload while online and unlock again.')),timeout)
       channel.port1.onmessage=event=>{clearTimeout(timer);resolve(event.data)}
       try {controller.postMessage({type:'CHECK_OFFLINE_READY_V2'},[channel.port2])}
       catch(error){clearTimeout(timer);reject(error)}
     })
-    if(result?.protocol!==2 || !result.ready || serviceWorker.controller!==controller) throw new Error('Offline-App noch nicht vollständig vorbereitet. Bitte online neu laden und erneut entsperren.')
+    if(result?.protocol!==2 || !result.ready || serviceWorker.controller!==controller) throw new Error('Offline startup is not fully prepared. Reload while online and unlock again.')
     return true
   } finally {channel.port1.close();channel.port2.close()}
 }

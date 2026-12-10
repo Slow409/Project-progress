@@ -22,7 +22,7 @@ test('history uses the last report at that time, partial credit, and no future r
 })
 test('weeks follow Berlin midnight and ISO week-year boundaries', () => {
   const chart=weeklyProgress([task('a','2027-01-04',{plan_start:'2026-12-28'})],[report('a',100,'2027-01-03T23:30:00Z')],new Date('2027-01-04T00:00:00Z'))
-  assert.deepEqual(chart.weeks.map(w=>w.label),['KW 53 / 2026','KW 01 / 2027'])
+  assert.deepEqual(chart.weeks.map(w=>w.label),['Wk 53 / 2026','Wk 01 / 2027'])
   assert.deepEqual(chart.weeks.map(w=>w.actual),[0,100])
 })
 test('empty and invalid dates do not become plausible chart values', () => {
@@ -45,7 +45,7 @@ test('all summary levels contain only their own descendants without double count
 test('resource scopes contain only supplied tasks and available ancestor names', () => {
   const tasks=[task('a','2026-11-20',{project_area:'Project / Level1'}),task('b','2026-11-20',{project_area:'Project / Level2'})]
   const scopes=progressScopes(tasks,{name:'Test'},false)
-  assert.equal(scopes[0].label,'Meine freigegebenen Aufgaben')
+  assert.equal(scopes[0].label,'My shared tasks')
   assert.deepEqual(scopes.slice(1).map(s=>s.tasks.map(t=>t.id)),[['a'],['b']])
 })
 test('cyclic structures terminate and cannot count a summary as a leaf', () => {

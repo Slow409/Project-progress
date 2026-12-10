@@ -1,11 +1,11 @@
-# Project Progress – Serverbereich
+# Maritime Project Control
 
 Der aktive Einstieg `src/ServerApp.jsx` verwendet Supabase Auth, Postgres mit RLS und den privaten Bucket `task-media`. Die frühere Browser-Demo in `src/App.jsx` bleibt als Quellstand erhalten, wird aber nicht automatisch geöffnet. Bestehende lokale Demo-Daten werden weder gelöscht noch automatisch hochgeladen.
 
 ## Nutzung
 
-- **Avoid Murphy – Field** (`?view=field`): mobile Aufgabenansicht mit Fortschrittsmeldung, Fotos, Videos und Kommentaren. Ressourcen öffnen ausschließlich Field; der PM kann zwischen Field und Control wechseln.
-- **Avoid Murphy – Control** (`?view=control`): Projektsteuerung, Terminplanung, lesende Aufgabenansicht, Qualität, Reporting und rollenabhängige Administration/Finanzen. Observer, Managing Level und Controlling nutzen Control. Beide Oberflächen verwenden dieselbe Anmeldung und dieselben Serverdaten. Die URL-Auswahl erteilt keine zusätzlichen Rechte.
+- **Maritime Project Control – Field** (`?view=field`): mobile Aufgabenansicht mit Fortschrittsmeldung, Fotos, Videos und Kommentaren. Ressourcen öffnen ausschließlich Field; der PM kann zwischen Field und Control wechseln.
+- **Maritime Project Control – Control** (`?view=control`): Projektsteuerung, Terminplanung, lesende Aufgabenansicht, Qualität, Reporting und rollenabhängige Administration/Finanzen. Observer, Managing Level und Controlling nutzen Control. Beide Oberflächen verwenden dieselbe Anmeldung und dieselben Serverdaten. Die URL-Auswahl erteilt keine zusätzlichen Rechte.
 - Persönlichen E-Mail-Link anfordern; nur vorhandene Konten sind zugelassen.
 - Projektmanager sehen ihre Projekte, Aufgaben und die Ressourcenverwaltung.
 - Ressourcenbenutzer sehen ausschließlich freigegebene, zugewiesene Aufgaben.

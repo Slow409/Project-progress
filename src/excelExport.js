@@ -56,13 +56,13 @@ export function buildXlsx(sheets) {
 export async function exportProjectXlsx({ data, statuses, project, now, photoUrl }) {
   const tasks = new Map(data.tasks.map(t => [t.id, t]))
   const resources = new Map(data.resources.map(r => [r.id, r.name]))
-  const timestamp = value => value ? new Date(value).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' }) : ''
+  const timestamp = value => value ? new Date(value).toLocaleString('en-GB', { timeZone: 'Europe/Berlin' }) : ''
   const place = task => projectArea(task, data.tasks, project)
-  const status = id => ({ value: statuses.get(id)?.label || 'Nicht bewertbar', state: statuses.get(id)?.state })
+  const status = id => ({ value: statuses.get(id)?.label || 'Not assessed', state: statuses.get(id)?.state })
   const expanded = Object.fromEntries(data.tasks.map(t => [t.id, true]))
   const taskRows = taskOutline(data.tasks, expanded).map(({ task, depth }) => {
     const latest = latestReport(data.reports.filter(r => r.task_id === task.id))
-    return [depth + 1, task.wbs, place(task), task.name, task.plan_start?.slice(0, 10), task.plan_finish?.slice(0, 10), latest?.percent_complete ?? '', status(task.id), statuses.get(task.id)?.forecastDate || '', data.links.filter(l => l.task_id === task.id).map(l => resources.get(l.resource_id)).filter(Boolean).join(', '), task.active === false ? 'Nein' : 'Ja']
+    return [depth + 1, task.wbs, place(task), task.name, task.plan_start?.slice(0, 10), task.plan_finish?.slice(0, 10), latest?.percent_complete ?? '', status(task.id), statuses.get(task.id)?.forecastDate || '', data.links.filter(l => l.task_id === task.id).map(l => resources.get(l.resource_id)).filter(Boolean).join(', '), task.active === false ? 'No' : 'Yes']
   })
   const reports = [...data.reports].sort((a, b) => new Date(b.created_at) - new Date(a.created_at) || String(b.id).localeCompare(String(a.id)))
   const reportRows = []; let maxPhotos = 0
@@ -71,14 +71,14 @@ export async function exportProjectXlsx({ data, statuses, project, now, photoUrl
     const photos = data.media.filter(m => m.progress_update_id === report.id && m.media_type === 'photo')
     maxPhotos = Math.max(maxPhotos, photos.length)
     const links = []
-    for (const photo of photos) links.push({ value: `Foto ${links.length + 1}`, url: await photoUrl(photo) })
-    reportRows.push([timestamp(report.created_at), place(task), task?.wbs || '', task?.name || 'Vorgang nicht verfügbar', report.percent_complete, report.comment || '', resources.get(report.resource_id) || '', status(report.task_id), timestamp(now), '60 Minuten ab Export', ...links])
+    for (const photo of photos) links.push({ value: `Photo ${links.length + 1}`, url: await photoUrl(photo) })
+    reportRows.push([timestamp(report.created_at), place(task), task?.wbs || '', task?.name || 'Task unavailable', report.percent_complete, report.comment || '', resources.get(report.resource_id) || '', status(report.task_id), timestamp(now), '60 minutes after export', ...links])
   }
   const blob = buildXlsx([
-    { name: 'Vorgänge', widths: [10, 16, 35, 40, 16, 16, 18, 35, 20, 35, 12], rows: [['Ebene', 'Gliederung', 'Ort / Projektbereich', 'Vorgang', 'Planstart', 'Planende', 'Fortschritt (%)', 'Terminampel aktuell', 'Rechnerisches Ende', 'Ressourcen', 'Aktiv'], ...taskRows] },
-    { name: 'Meldungen', widths: [24, 35, 16, 40, 18, 55, 28, 35, 24, 26, ...Array(maxPhotos).fill(18)], rows: [['Datum / Uhrzeit (Berlin)', 'Ort / Projektbereich', 'Gliederung', 'Vorgang', 'Fortschritt (%)', 'Kommentar', 'Ressource', 'Terminampel aktuell', 'Exportstand (Berlin)', 'Fotolinks gültig', ...Array.from({ length: maxPhotos }, (_, i) => `Foto ${i + 1}`)], ...reportRows] },
+    { name: 'Tasks', widths: [10, 16, 35, 40, 16, 16, 18, 35, 20, 35, 12], rows: [['Level', 'Outline', 'Location / project area', 'Task', 'Planned start', 'Planned finish', 'Progress (%)', 'Current schedule status', 'Forecast finish', 'Resources', 'Active'], ...taskRows] },
+    { name: 'Reports', widths: [24, 35, 16, 40, 18, 55, 28, 35, 24, 26, ...Array(maxPhotos).fill(18)], rows: [['Date / time (Berlin)', 'Location / project area', 'Outline', 'Task', 'Progress (%)', 'Comment', 'Resource', 'Current schedule status', 'Exported at (Berlin)', 'Photo link validity', ...Array.from({ length: maxPhotos }, (_, i) => `Photo ${i + 1}`)], ...reportRows] },
   ])
   const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${(project?.name || 'Projektfortschritt').replace(/[^\p{L}\p{N}_-]/gu, '_')}_${now.toISOString().slice(0, 10)}.xlsx`
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${(project?.name || 'Project progress').replace(/[^\p{L}\p{N}_-]/gu, '_')}_${now.toISOString().slice(0, 10)}.xlsx`
   document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000)
 }

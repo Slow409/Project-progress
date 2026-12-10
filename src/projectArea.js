@@ -1,6 +1,6 @@
 // The server supplies ancestor names even when the ancestor tasks are not readable.
 export function projectArea(task, tasks, project) {
-  if (!task) return project?.name || 'Nicht hinterlegt'
+  if (!task) return project?.name || 'Not specified'
   if (task.project_area) return task.project_area
   const byUid = new Map(tasks.map(row => [String(row.project_task_uid), row]))
   const names = [], seen = new Set([task.id])
@@ -10,5 +10,5 @@ export function projectArea(task, tasks, project) {
     names.unshift(parent.name)
     parent = byUid.get(String(parent.parent_task_uid))
   }
-  return names.filter(Boolean).join(' / ') || project?.name || 'Nicht hinterlegt'
+  return names.filter(Boolean).join(' / ') || project?.name || 'Not specified'
 }
