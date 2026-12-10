@@ -1,3 +1,4 @@
+import { tr } from './locale.js'
 // Presentation only. Supabase remains the authority for all access and writes.
 export function workspaceMode(role, requested, compact = false) {
   if (role === 'resource') return 'field'
@@ -6,13 +7,13 @@ export function workspaceMode(role, requested, compact = false) {
 }
 
 export function workspaceNavigation(role, mode, hasPortfolio) {
-  if (workspaceMode(role, mode) === 'field') return [['progress', 'Aufgaben']]
+  if (workspaceMode(role, mode) === 'field') return [['progress', tr("Tasks")]]
   return [
-    ['dashboard', 'Dashboard'], ['schedule', 'Terminplanung'],
-    ['progress', 'Aufgaben & Belege'], ['quality', 'Qualität'], ['reporting', 'Reporting'],
-    ...(['pm', 'controlling'].includes(role) ? [['finance', 'Controlling']] : []),
-    ...(['pm', 'observer', 'managing'].includes(role) ? [['management-report', 'Management Report'], ['admin', 'Administration']] : []),
-    ...(hasPortfolio ? [['portfolio', 'Managing Level']] : []),
+    ['dashboard', tr("Dashboard")], ['schedule', tr("Scheduling")],
+    ['progress', tr("Tasks & attachments")], ['quality', tr("Quality")], ['reporting', tr("Reporting")],
+    ...(['pm', 'controlling'].includes(role) ? [['finance', tr("Controlling")]] : []),
+    ...(['pm', 'observer', 'managing'].includes(role) ? [['management-report', tr("Management Report")], ['admin', tr("Administration")]] : []),
+    ...(hasPortfolio ? [['portfolio', tr("Managing Level")]] : []),
   ]
 }
 

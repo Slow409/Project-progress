@@ -10,7 +10,7 @@ test('Field is restricted to PM and resource', () => {
 })
 
 test('Field never displays control or finance modules', () => {
-  for (const role of ['pm', 'resource']) assert.deepEqual(workspaceNavigation(role, 'field', true), [['progress', 'Aufgaben']])
+  for (const role of ['pm', 'resource']) assert.deepEqual(workspaceNavigation(role, 'field', true), [['progress', 'Tasks']])
 })
 
 test('Control retains role-specific financial visibility', () => {

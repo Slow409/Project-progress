@@ -1,3 +1,4 @@
+import { tr } from './locale.js'
 import { latestReport } from './scheduleStatus.js'
 import { taskOutline } from './taskOutline.js'
 
@@ -22,11 +23,11 @@ function weekLabel(day) {
   const thursday = new Date((day + 3) * DAY)
   const year = thursday.getUTCFullYear()
   const first = weekStart(civilDay(`${year}-01-04`))
-  return `KW ${String(Math.round((day - first) / 7) + 1).padStart(2, '0')} / ${year}`
+  return `${tr("Wk ")}${String(Math.round((day - first) / 7) + 1).padStart(2, '0')} / ${year}`
 }
-export function progressScopes(tasks, project, owner) {
+export function progressScopes(tasks, project, owner, language) {
   const leaves = tasks.filter(t => t.active !== false && !t.is_summary)
-  const scopes = [{ id: 'all', label: owner ? `Gesamtprojekt · ${project?.name || 'Projekt'}` : 'Meine freigegebenen Aufgaben', tasks: leaves }]
+  const scopes = [{ id: 'all', label: owner ? `${tr("Entire project · ", language)}${project?.name || tr("Project", language)}` : tr("My shared tasks", language), tasks: leaves }]
   const byUid = new Map(tasks.map(t => [String(t.project_task_uid), t]))
   const descendants = summary => leaves.filter(leaf => {
     const visited = new Set([leaf.id])
@@ -73,7 +74,7 @@ export function weeklyProgress(tasks, reports, now = new Date()) {
   const first = weekStart(Math.min(...dates, ...reportDays))
   const last = weekStart(Math.max(...dates, today))
   // A corrupt plan spanning centuries must not allocate an unbounded chart.
-  if ((last - first) / 7 > 5200) return { weeks: [], total: leaves.length, dated: dated.length, omitted, error: 'Der Planzeitraum ist größer als 100 Jahre. Bitte die Plantermine prüfen.' }
+  if ((last - first) / 7 > 5200) return { weeks: [], total: leaves.length, dated: dated.length, omitted, error: tr("The plan covers more than 100 years. Check the planned dates.") }
   const weeks = []
   for (let start = first; start <= last; start += 7) {
     const end = start + 6

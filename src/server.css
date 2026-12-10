@@ -131,3 +131,19 @@
 
 .resource-view-filter { display: grid; gap: 6px; max-width: 360px; margin: 12px 0; }
 .resource-view-filter select { width: 100%; min-height: 44px; }
+
+.header-actions, .language-picker { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.language-picker button { min-width: 44px; min-height: 44px; padding: 6px; border: 2px solid transparent; background: #edf2f7; }
+.language-picker button[aria-pressed="true"] { border-color: #14665b; background: #fff; }
+.language-picker button:focus-visible { outline: 2px solid #126eae; outline-offset: 2px; }
+.language-flag { display: inline-block; vertical-align: middle; width: 26px; height: 17px; border: 1px solid #64748b; box-sizing: border-box; }
+.flag-de { background: linear-gradient(#111 33.33%, #d00 33.33% 66.67%, #ffce00 66.67%); }
+.flag-fi { background: linear-gradient(90deg, transparent 30%, #003580 30% 46%, transparent 46%), linear-gradient(#fff 38%, #003580 38% 62%, #fff 62%); }
+.flag-en {
+  background: linear-gradient(90deg, transparent 42%, #c8102e 42% 58%, transparent 58%),
+    linear-gradient(transparent 37%, #c8102e 37% 63%, transparent 63%),
+    linear-gradient(90deg, transparent 36%, #fff 36% 64%, transparent 64%),
+    linear-gradient(transparent 29%, #fff 29% 71%, transparent 71%),
+    linear-gradient(32deg, transparent 43%, #fff 43% 46%, #c8102e 46% 52%, #fff 52% 56%, transparent 56%),
+    linear-gradient(-32deg, transparent 43%, #fff 43% 46%, #c8102e 46% 52%, #fff 52% 56%, transparent 56%), #012169;
+}

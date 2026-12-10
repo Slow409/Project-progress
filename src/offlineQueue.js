@@ -1,3 +1,4 @@
+import { tr } from './locale.js'
 // New reports exist only in memory until server confirmation. The legacy IndexedDB
 // outbox is read solely for a one-time manual recovery of already stored reports.
 const DATABASE = 'project-progress-outbox'
@@ -21,7 +22,7 @@ async function transaction(mode, operation) {
     const tx = db.transaction('reports', mode)
     const request = operation(tx.objectStore('reports'))
     tx.oncomplete = () => resolve(request.result)
-    tx.onabort = () => reject(tx.error || new Error('Altbestand konnte nicht gelesen werden'))
+    tx.onabort = () => reject(tx.error || new Error(tr("Could not read reports from the previous version")))
     tx.onerror = () => reject(tx.error)
   })
 }
@@ -38,7 +39,7 @@ const checked = result => { if (result.error) throw result.error; return result.
 const duplicate = error => String(error?.statusCode ?? error?.status) === '409' || error?.code === '23505' || /already exists|duplicate/i.test(error?.message || '')
 
 export async function transmitReport(client, item, stillCurrent = () => true) {
-  const guard = () => { if (!stillCurrent()) throw new Error('Anmeldung gewechselt. Übertragung pausiert.') }
+  const guard = () => { if (!stillCurrent()) throw new Error(tr("The account changed. Upload paused.")) }
   guard()
   const existing = checked(await client.from('progress_updates').select('id').eq('id', item.id).maybeSingle())
   guard()
@@ -59,10 +60,10 @@ export async function transmitReport(client, item, stillCurrent = () => true) {
     guard()
     const body = bytes ?? await file?.arrayBuffer()
     const contentType = type || file?.type
-    if (!body?.byteLength || !contentType) throw new Error(`Beleg ${name || id}: keine lesbaren Dateidaten. Übertragung nicht abgeschlossen.`)
+    if (!body?.byteLength || !contentType) throw new Error(`${tr("Attachment ")}${name || id}${tr(": file data is unreadable. Upload incomplete.")}`)
     guard()
     const upload = await client.storage.from('task-media').upload(path, body, { contentType, upsert: false })
-    if (upload.error && !duplicate(upload.error)) throw new Error(`Beleg ${name || id}: ${upload.error.message}`)
+    if (upload.error && !duplicate(upload.error)) throw new Error(`${tr("Attachment ")}${name || id}: ${upload.error.message}`)
     guard()
     const result = await client.from('media').insert({ id, progress_update_id: item.id, project_id: p.project_id, task_id: p.task_id, resource_id: p.resource_id, author_user_id: p.author_user_id, storage_path: path, media_type: contentType.startsWith('video/') ? 'video' : 'photo', captured_at: p.client_created_at })
     if (result.error && !duplicate(result.error)) throw result.error
@@ -84,7 +85,7 @@ export async function syncReports(client, user, stillCurrent) {
         await transmitReport(client, item, stillCurrent)
         await transaction('readwrite', store => store.delete(item.id))
         sent++
-      } catch (error) { errors.push(`${item.taskName}: ${error.message || 'Übertragung fehlgeschlagen'}`) }
+      } catch (error) { errors.push(`${item.taskName}: ${error.message || tr("Upload failed")}`) }
     }
       return { sent, errors }
   }
