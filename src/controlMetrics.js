@@ -1,3 +1,4 @@
+import { tr } from './locale.js'
 import { latestReport, scheduleStatuses } from './scheduleStatus.js'
 const DAY=86400000
 export function metrics(tasks, reports, now) {
@@ -31,7 +32,7 @@ export function managementSummary(tasks, reports, now) {
   const stale = new Set(m.stale.map(r=>r.task.id))
   const areas = new Map()
   for (const {task,report} of m.rows) {
-    const area = task.project_area || task.wbs?.split('.')[0] || 'No outline area'
+    const area = task.project_area || task.wbs?.split('.')[0] || tr("No outline area")
     const a = areas.get(area) || {name:area,count:0,progress:0,risks:0,stale:0}
     a.count++; a.progress += Number(report?.percent_complete || 0)
     if(risks.has(task.id))a.risks++

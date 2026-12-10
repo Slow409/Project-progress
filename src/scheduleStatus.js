@@ -1,6 +1,7 @@
+import { tr, getIntlLocale } from './locale.js'
 const DAY = 86400000
 const RESERVE = 0.1
-const berlin = new Intl.DateTimeFormat('en-GB', {
+const berlin = new Intl.DateTimeFormat(getIntlLocale(), {
   timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
@@ -30,24 +31,24 @@ export function latestReport(reports) {
 }
 
 export function scheduleStatus(task, report, now = new Date()) {
-  if (!task) return neutral('Task unavailable')
-  if (task.active === false) return neutral('No longer in the plan')
-  if (task.is_summary) return neutral('Summary task · Check subtasks')
+  if (!task) return neutral(tr("Task unavailable"))
+  if (task.active === false) return neutral(tr("No longer in the plan"))
+  if (task.is_summary) return neutral(tr("Summary task · Check subtasks"))
   const start = planDay(task.plan_start)
   const end = planDay(task.plan_finish)
   const current = calendarTime(now)
-  if (![start, end, current].every(Number.isFinite) || end < start) return neutral('Plan dates are missing or invalid')
+  if (![start, end, current].every(Number.isFinite) || end < start) return neutral(tr("Plan dates are missing or invalid"))
   // Imported plans contain dates without working calendars; include the finish day.
   const duration = end - start + 1
   const reserveDays = duration * RESERVE
   const base = { duration, reserveDays }
-  if (!report) return { ...base, ...neutral('No progress report') }
+  if (!report) return { ...base, ...neutral(tr("No progress report")) }
   const percent = Number(report.percent_complete)
-  if (report.percent_complete == null || !Number.isFinite(percent) || percent < 0 || percent > 100) return { ...base, ...neutral('Invalid progress percentage') }
-  if (percent === 100) return { ...base, state: 'complete', label: 'Completed', hue: 120 }
-  if (current < start) return { ...base, ...neutral('Planned start is still in the future') }
+  if (report.percent_complete == null || !Number.isFinite(percent) || percent < 0 || percent > 100) return { ...base, ...neutral(tr("Invalid progress percentage")) }
+  if (percent === 100) return { ...base, state: 'complete', label: tr("Completed"), hue: 120 }
+  if (current < start) return { ...base, ...neutral(tr("Planned start is still in the future")) }
   const elapsed = Math.max(0, current - start)
-  if (elapsed === 0) return { ...base, ...neutral('Forecast available from the planned start date') }
+  if (elapsed === 0) return { ...base, ...neutral(tr("Forecast available from the planned start date")) }
   // Conservative forecast: only confirmed progress counts. Missing updates never
   // become assumed progress. Recalculate as time passes, even without a new report.
   const forecastDuration = percent > 0 ? elapsed / (percent / 100) : Infinity
@@ -55,7 +56,7 @@ export function scheduleStatus(task, report, now = new Date()) {
   const usedReserve = (forecastDuration - reserveStart) / reserveDays
   const hue = Math.max(0, Math.min(120, 120 * (1 - usedReserve)))
   const state = forecastDuration <= reserveStart ? 'green' : forecastDuration <= duration ? 'yellow' : 'red'
-  const label = state === 'green' ? 'On schedule' : state === 'yellow' ? 'Schedule tight' : 'Schedule at risk'
+  const label = state === 'green' ? tr("On schedule") : state === 'yellow' ? tr("Schedule tight") : tr("Schedule at risk")
   return {
     ...base, state, label, hue,
     forecastDate: Number.isFinite(forecastDuration)
@@ -81,7 +82,7 @@ export function scheduleStatuses(tasks, reports, now = new Date()) {
   const visiting = new Set()
   function visit(task) {
     if (result.has(task.id)) return result.get(task.id)
-    if (visiting.has(task.id)) return neutral('Check the outline')
+    if (visiting.has(task.id)) return neutral(tr("Check the outline"))
     visiting.add(task.id)
     const nested = children.get(task.id) || []
     let status
@@ -94,7 +95,7 @@ export function scheduleStatuses(tasks, reports, now = new Date()) {
         || states.find(s => s.state === 'green') || states[0]
       const allComplete = states.every(s => s.state === 'complete')
       const dates = states.map(s => s.forecastDate).filter(Boolean).sort()
-      status = { ...critical, label: allComplete ? 'Completed' : critical.label,
+      status = { ...critical, label: allComplete ? tr("Completed") : critical.label,
         state: allComplete ? 'complete' : critical.state,
         forecastDate: states.some(s => s.state === 'unknown' || (s.state === 'red' && !s.forecastDate)) ? null : dates.at(-1),
         childCount: nested.length }
