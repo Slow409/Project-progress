@@ -19,6 +19,7 @@ create table public.plan_task_revisions(id uuid primary key,project_id uuid);
 create table public.project_checkpoints(id uuid primary key,project_id uuid);
 create table public.weekly_snapshots(id uuid primary key,project_id uuid);
 create table public.resource_access_events(id uuid primary key,project_id uuid);
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,owner_id text);
 create function storage.foldername(name text) returns text[] language sql immutable as $$ select string_to_array(name,'/') $$;
 create function public.is_project_owner(p_project uuid) returns boolean language sql stable set search_path='' as $$ select exists(select 1 from public.projects p where p.id=p_project and p.owner_user_id=(select auth.uid())) $$;
