@@ -1,3 +1,4 @@
+import DrawingRevisions from './DrawingRevisions.jsx'
 import { tr, getIntlLocale, getLanguage, subscribeLanguage } from './locale.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { roles, canFinance, canReport, canReadAdmin, ManagementDashboard, ManagementReport, Portfolio, ScheduleHistory, Finance, RoleAdmin, ReadOnlyResources, WeeklyReport, Quality } from './ControlModules'
@@ -591,7 +592,7 @@ export default function ServerApp() {
       {!projects.length ? <p>{tr("Your account has no assigned project. Contact the project manager.")}</p> : <>
         <div className="project-bar"><label>{tr("Project")}<select disabled={!online} value={projectId} onChange={e => {setLoadedProject('');setProjectId(e.target.value);setModule(null)}}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button disabled={!online} onClick={() => reload().catch(e => setError(e.message))}>{tr("Refresh")}</button><span>{tr(roles[role])}</span></div>
         {role === 'pm' && <div className="workspace-switch" aria-label={tr("Workspace")}><button type="button" aria-pressed={field} disabled={syncBusy} onClick={() => !field && selectWorkspace('field')}>{tr("Field reporting")}</button><button type="button" aria-pressed={!field} disabled={syncBusy} onClick={() => field && selectWorkspace('control')}>{tr("Project Control")}</button></div>}
-        {!field && <nav className="module-nav" aria-label={tr("App modules")}>{navigation.map(([key,label])=><button key={key} type="button" disabled={!online && key!=='progress'} aria-pressed={activeModule===key} onClick={()=>setModule(key)}>{label}</button>)}</nav>}
+        <nav className="module-nav" aria-label={tr("App modules")}>{navigation.map(([key,label])=><button key={key} type="button" disabled={!online && key!=='progress'} aria-pressed={activeModule===key} onClick={()=>setModule(key)}>{label}</button>)}</nav>
         {activeModule==='portfolio' && <Portfolio projects={portfolioProjects} now={now} selectProject={(id,target='dashboard')=>{setLoadedProject(id===projectId?loadedProject:'');setProjectId(id);setModule(target)}} />}
         {activeModule!=='portfolio' && loadedProject!==projectId && <p>{tr("Loading project data…")}</p>}
         {activeModule!=='portfolio' && loadedProject===projectId && <>
@@ -602,6 +603,7 @@ export default function ServerApp() {
         {activeModule==='schedule' && <ScheduleHistory data={data} />}
         {activeModule==='dashboard' && <ManagementDashboard data={data} now={now} />}
         {activeModule==='management-report' && canReadAdmin(role) && <ManagementReport project={project} data={data} now={now} />}
+        {activeModule==='drawings' && <DrawingRevisions key={projectId + ':' + role} projectId={projectId} tasks={data.tasks} owner={owner} online={online} />}
         {activeModule==='quality' && <Quality key={projectId} project={project} data={data} role={role} />}
         {activeModule==='reporting' && <WeeklyReport project={project} data={data} now={now} />}
         {activeModule==='finance' && canFinance(role) && <Finance key={projectId+role} project={project} role={role} />}

@@ -7,10 +7,10 @@ export function workspaceMode(role, requested, compact = false) {
 }
 
 export function workspaceNavigation(role, mode, hasPortfolio) {
-  if (workspaceMode(role, mode) === 'field') return [['progress', tr("Tasks")]]
+  if (workspaceMode(role, mode) === 'field') return [['progress', tr("Tasks")], ['drawings', tr("Drawing revisions")]]
   return [
     ['dashboard', tr("Dashboard")], ['schedule', tr("Scheduling")],
-    ['progress', tr("Tasks & attachments")], ['quality', tr("Quality")], ['reporting', tr("Reporting")],
+    ['progress', tr("Tasks & attachments")], ['quality', tr("Quality")], ['drawings', tr("Drawing revisions")], ['reporting', tr("Reporting")],
     ...(['pm', 'controlling'].includes(role) ? [['finance', tr("Controlling")]] : []),
     ...(['pm', 'observer', 'managing'].includes(role) ? [['management-report', tr("Management Report")], ['admin', tr("Administration")]] : []),
     ...(hasPortfolio ? [['portfolio', tr("Managing Level")]] : []),

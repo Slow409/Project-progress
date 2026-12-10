@@ -11,16 +11,16 @@ test('language changes update visible labels while workspace IDs remain stable',
   t.after(unsubscribe)
 
   assert.equal(getLanguage(), 'en')
-  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Tasks']])
+  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Tasks'], ['drawings', 'Drawing revisions']])
 
   setLanguage('de')
   assert.equal(getIntlLocale(), 'de-DE')
-  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Aufgaben']])
+  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Aufgaben'], ['drawings', 'Zeichnungsrevisionen']])
   assert.equal(scheduleStatus(null).label, 'Vorgang nicht verfügbar')
 
   setLanguage('fi')
   assert.equal(getIntlLocale(), 'fi-FI')
-  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Tehtävät']])
+  assert.deepEqual(workspaceNavigation('resource', 'field', false), [['progress', 'Tehtävät'], ['drawings', 'Piirustusrevisiot']])
   assert.equal(scheduleStatus(null).label, 'Tehtävä ei ole käytettävissä')
   assert.equal(tr(' Sign out '), ' Kirjaudu ulos ')
 
