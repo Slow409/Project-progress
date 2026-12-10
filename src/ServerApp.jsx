@@ -569,7 +569,13 @@ export default function ServerApp() {
   const rows = taskOutline(visibleTasks, expanded)
   const statuses = scheduleStatuses(data.tasks, data.reports, now)
   return <main className={`server-app ${field ? 'field-workspace' : 'control-workspace'}`}>
-    <header><div><h1>Maritime Project Control</h1></div><div className="header-actions"><LanguagePicker language={language} />{session && <button disabled={syncBusy} onClick={async () => { if((pending.length || fieldPending) && !window.confirm(tr("Pending reports will stay on this device. Sign in later with the same account to sync them. Sign out now?"))) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>{tr("Sign out")}</button>}</div></header>
+    <header>
+      <h1 className="app-brand">
+        <img src={`${import.meta.env.BASE_URL}mpc-180.png`} alt="" width="40" height="40" />
+        <span>Maritime Project Control</span>
+      </h1>
+      <div className="header-actions"><LanguagePicker language={language} />{session && <button disabled={syncBusy} onClick={async () => { if((pending.length || fieldPending) && !window.confirm(tr("Pending reports will stay on this device. Sign in later with the same account to sync them. Sign out now?"))) return; const { error } = await supabase.auth.signOut({ scope: 'local' }); if (error) setError(error.message) }}>{tr("Sign out")}</button>}</div>
+    </header>
     <p className="intro">{project && field ? tr("Work on tasks, report progress and attach files.") : tr("Projects, progress reports and attachments are stored on the server.")}</p>
     {error && <p role="alert" className="error">{error}</p>}
     {!supabase ? <p role="alert">{tr("The server connection is not configured. Contact the project administrator.")}</p> : !ready && online ? <p>{tr("Checking sign-in…")}</p> : !session ? <><OfflineStart online={online}/>{online && <form className="login" onSubmit={signIn}><h2>{tr("Sign in online")}</h2><label>{tr("Email address")}<input type="email" required value={email} disabled={busy} onChange={e => { setEmail(e.target.value); setLoginSent(false); setMessage('') }} autoComplete="email" /></label><button disabled={busy} style={linkButtonStyle(loginSent)}>{busy ? tr("Sending sign-in link…") : loginSent ? tr("✓ Sign-in link sent") : tr("Send sign-in link")}</button><p role="status">{message}</p></form>}</> : <>

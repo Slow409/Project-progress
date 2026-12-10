@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 // Only cache the public, versioned application shell, never API responses or media.
 function offlineShell() {
   return { name: 'offline-shell', apply: 'build', generateBundle(_options,bundle) {
-    const assets=Object.keys(bundle).filter(name=>name.startsWith('assets/') || name==='index.html')
+    const assets=['mpc-180.png', ...Object.keys(bundle).filter(name=>name.startsWith('assets/') || name==='index.html')]
     const version=createHash('sha256').update('offline-ready-v2:'+JSON.stringify(assets.sort())).digest('hex').slice(0,16)
     this.emitFile({ type:'asset', fileName:'sw.js', source: `
 const CACHE='project-progress-shell-${version}';

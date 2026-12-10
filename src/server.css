@@ -132,6 +132,9 @@
 .resource-view-filter { display: grid; gap: 6px; max-width: 360px; margin: 12px 0; }
 .resource-view-filter select { width: 100%; min-height: 44px; }
 
+.app-brand { display: flex; align-items: center; gap: 10px; }
+.app-brand img { flex: none; border-radius: 8px; }
+
 .header-actions, .language-picker { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .language-picker button { min-width: 44px; min-height: 44px; padding: 6px; border: 2px solid transparent; background: #edf2f7; }
 .language-picker button[aria-pressed="true"] { border-color: #14665b; background: #fff; }
