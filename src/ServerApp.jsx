@@ -564,7 +564,13 @@ export default function ServerApp() {
       checked(await supabase.auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: false, emailRedirectTo: `${location.origin}${import.meta.env.BASE_URL}` } }))
       setLoginSent(true)
       setMessage(tr("Open the new sign-in link in your email inbox."))
-    } catch (e) { setError(e.message) } finally { setBusy(false) }
+    } catch (e) {
+      const registrationDenied = e.code === 'signup_disabled' ||
+        e.message === 'Signups not allowed for otp'
+      setError(registrationDenied ? 'Ihre E-Mail Adresse ist nicht registriert.' : e.message)
+    } finally {
+      setBusy(false)
+    }
   }
   const visibleTasks = tasksForResource(data.tasks, data.links, owner ? resourceFilter : '')
   const rows = taskOutline(visibleTasks, expanded)
