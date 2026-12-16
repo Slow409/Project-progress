@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { metrics, managementSummary } from './controlMetrics.js'
 
+import { sortTasksByWbs } from './taskOutline.js'
+
 const DAY = 86400000
 const date = value => value ? new Date(value).toLocaleDateString(getIntlLocale()) : '–'
 const pct = value => value == null ? '–' : Math.round(value) + ' %'
@@ -34,7 +36,8 @@ export function ManagementDashboard({ data, now }) {
   </div><h3>{tr("Early warnings")}</h3><p>{m.stale.length}{tr(" active tasks with no report in the last seven days.")}</p><ul>{m.risk.slice(0,5).map(r=><li key={r.task.id}>{r.task.wbs} {r.task.name} · {r.status?.label || tr("Overdue")}</li>)}</ul><details><summary>{tr("Missing progress reports")}</summary><ul>{m.stale.map(r=><li key={r.task.id}>{r.task.wbs} {r.task.name}{tr(" · last report ")}{date(r.report?.created_at)}</li>)}</ul></details></section>
 }
 export function ScheduleHistory({ data }) {
-  return <section className="module-panel"><h2>{tr("Baseline and schedule changes")}</h2><p>{tr("Baseline values come from Microsoft Project. Missing baselines stay blank.")}</p><div className="dashboard-scroll"><table><thead><tr><th>{tr("Task")}</th><th>{tr("Baseline finish")}</th><th>{tr("Planned finish")}</th><th>{tr("Variance")}</th><th>{tr("Change history")}</th></tr></thead><tbody>{data.tasks.filter(t=>!t.is_summary).map(t=><tr key={t.id}><td>{t.wbs} {t.name}</td><td>{date(t.baseline_finish)}</td><td>{date(t.plan_finish)}</td><td>{t.baseline_finish && t.plan_finish ? Math.round((Date.parse(t.plan_finish)-Date.parse(t.baseline_finish))/DAY)+tr(" days") : '–'}</td><td><details><summary>{(t.plan_change_comments || []).length}{tr(" changes")}</summary>{(t.plan_change_comments || []).map((c,i)=><p key={i}>{date(c.changed_at)}{tr(": Start ")}{date(c.previous_start)} → {date(c.new_start)}{tr(" · Duration ")}{c.previous_duration || '–'} → {c.new_duration || '–'}{tr(" · Finish ")}{date(c.previous_finish)} → {date(c.new_finish)}</p>)}</details></td></tr>)}</tbody></table></div></section>
+  const tasks = sortTasksByWbs(data.tasks.filter(task => !task.is_summary))
+  return <section className="module-panel"><h2>{tr("Baseline and schedule changes")}</h2><p>{tr("Baseline values come from Microsoft Project. Missing baselines stay blank.")}</p><div className="dashboard-scroll"><table><thead><tr><th>{tr("Task")}</th><th>{tr("Baseline finish")}</th><th>{tr("Planned finish")}</th><th>{tr("Variance")}</th><th>{tr("Change history")}</th></tr></thead><tbody>{tasks.map(t=><tr key={t.id}><td>{t.wbs} {t.name}</td><td>{date(t.baseline_finish)}</td><td>{date(t.plan_finish)}</td><td>{t.baseline_finish && t.plan_finish ? Math.round((Date.parse(t.plan_finish)-Date.parse(t.baseline_finish))/DAY)+tr(" days") : '–'}</td><td><details><summary>{(t.plan_change_comments || []).length}{tr(" changes")}</summary>{(t.plan_change_comments || []).map((c,i)=><p key={i}>{date(c.changed_at)}{tr(": Start ")}{date(c.previous_start)} → {date(c.new_start)}{tr(" · Duration ")}{c.previous_duration || '–'} → {c.new_duration || '–'}{tr(" · Finish ")}{date(c.previous_finish)} → {date(c.new_finish)}</p>)}</details></td></tr>)}</tbody></table></div></section>
 }
 export function Portfolio({ projects, now, selectProject }) {
   const [rows,setRows]=useState([]),[error,setError]=useState('')
