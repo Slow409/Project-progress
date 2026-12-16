@@ -1,13 +1,17 @@
-// UIDs identify tasks, but do not define their display order. Render the parent tree.
-export function taskOutline(tasks, expanded = {}) {
+export function sortTasksByWbs(tasks) {
   // Compare each numeric WBS segment naturally (1.2 precedes 1.10).
   // Keep the supplied order for equal or absent outline numbers.
-  const ordered = [...tasks].sort((a, b) => {
+  return [...tasks].sort((a, b) => {
     const left = String(a.wbs ?? '').trim()
     const right = String(b.wbs ?? '').trim()
     if (!left || !right) return left ? -1 : right ? 1 : 0
     return left.localeCompare(right, 'de', { numeric: true })
   })
+}
+
+// UIDs identify tasks, but do not define their display order. Render the parent tree.
+export function taskOutline(tasks, expanded = {}) {
+  const ordered = sortTasksByWbs(tasks)
   const byUid = new Map(tasks.map(task => [task.project_task_uid, task]))
   const children = new Map()
   const roots = []
