@@ -27,3 +27,22 @@ Produktionsbuild erfolgreich. Datenbankprüfung mit `authenticated` und Benutzer
 ## Entwicklung
 
 `npm ci` und `npm run build`. Inhalt von `dist/` auf GitHub Pages unter `/Project-progress/` veröffentlichen.
+
+### Projektanlage für externe Projektleiter
+
+1. Das Konto unter **Supabase → Authentication → Users** anlegen oder ein vorhandenes Konto auswählen.
+2. Die Benutzer-UUID kopieren und im **SQL Editor** freigeben:
+
+   ```sql
+   insert into public.project_creation_permissions (user_id)
+   values ('BENUTZER-UUID')
+   on conflict (user_id) do nothing;
+   ```
+
+3. Der Projektleiter meldet sich in MPC an und wählt **Neues Projekt → Projekt anlegen**. Besteht bereits eine Sitzung, lädt er die Seite neu. Das Konto wird Eigentümer und kann im neuen Projekt seinen Plan importieren und die Teilnehmer verwalten.
+
+Die Berechtigung gilt für weitere Neuanlagen, bis der Administrator sie entzieht. Bestehende Projekte und Eigentümerrechte bleiben erhalten:
+
+```sql
+delete from public.project_creation_permissions where user_id = 'BENUTZER-UUID';
+```
