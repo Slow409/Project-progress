@@ -19,6 +19,58 @@ import { verifyOfflineShell } from './offlineReady'
 const date = value => value ? new Date(value).toLocaleDateString(getIntlLocale()) : '–'
 const checked = result => { if (result.error) throw result.error; return result.data || [] }
 
+function ProjectCreation({ userId, online, onCreated }) {
+  const language = getLanguage()
+  const labels = {
+    de: ['Neues Projekt', 'Projektname', 'Projekt anlegen', 'Wird angelegt…', 'Projektanlage nicht möglich. Prüfe deine Berechtigung und Verbindung.'],
+    fi: ['Uusi projekti', 'Projektin nimi', 'Luo projekti', 'Luodaan…', 'Projektin luominen epäonnistui. Tarkista käyttöoikeutesi ja yhteys.'],
+    en: ['New project', 'Project name', 'Create project', 'Creating…', 'Unable to create the project. Check your permission and connection.'],
+  }
+  const [title, nameLabel, submitLabel, busyLabel, errorLabel] = labels[language] || labels.en
+  const [allowed, setAllowed] = useState(false)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!online) return
+    let active = true
+    supabase.from('project_creation_permissions').select('user_id').eq('user_id', userId).maybeSingle()
+      .then(({ data, error }) => { if (active) setAllowed(!error && Boolean(data)) })
+    return () => { active = false }
+  }, [online, userId])
+
+  async function createProject(event) {
+    event.preventDefault()
+    if (!online || busy || !name.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      const project = checked(await supabase.from('projects')
+        .insert({ name: name.trim(), owner_user_id: userId })
+        .select('id,name,owner_user_id').single())
+      onCreated(project, userId)
+      setName('')
+    } catch {
+      setError(errorLabel)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!allowed) return null
+  return <details className="panel">
+    <summary>{title}</summary>
+    <form onSubmit={createProject}>
+      <label>{nameLabel}<input required maxLength={120} value={name}
+        disabled={!online || busy} onChange={event => setName(event.target.value)} /></label>
+      <button disabled={!online || busy || !name.trim()}>{busy ? busyLabel : submitLabel}</button>
+      {error && <p role="alert" className="error">{error}</p>}
+    </form>
+  </details>
+}
+
+
 function PlanImport({ project, reload }) {
   const [plan, setPlan] = useState(null)
   const [message, setMessage] = useState('')
@@ -378,8 +430,8 @@ export default function ServerApp() {
   const field = mode === 'field'
   const navigation = workspaceNavigation(role, mode, portfolioProjects.length > 0)
   const activeModule = navigation.some(([key]) => key === module) ? module : defaultWorkspaceModule(role, mode)
-  function selectWorkspace(next) {
-    if (field && !window.confirm(tr("Switch to Project Control? Unsaved form entries will be lost."))) return
+  function selectWorkspace(next, confirmSwitch = true) {
+    if (confirmSwitch && field && !window.confirm(tr("Switch to Project Control? Unsaved form entries will be lost."))) return
     const url = new URL(location.href)
     url.searchParams.set('view', next)
     history.replaceState(null, '', url)
@@ -595,6 +647,14 @@ export default function ServerApp() {
         {vaultMessage && <p role="status">{vaultMessage}</p>}
       </section>}
       <section className="sync-panel" aria-label={tr("Server connection")}><div role="status"><strong>{online ? tr("Online") : tr("Offline")}</strong> · {syncBusy ? tr("Uploading") : pending.length ? `${pending.length}${tr(" reports pending")}` : tr("Server storage")}</div>{!online && <p>{tr("Tasks already loaded remain available in memory. Reports are encrypted and stored locally only when you choose to save them.")}</p>}{pending.length > 0 && <><p>{tr("Reports from an earlier app version need a one-time manual upload. These unencrypted reports sync separately from newly encrypted reports.")}</p><details><summary>{tr("Pending reports (")}{pending.length})</summary><ul>{pending.map(item=><li key={item.id}>{item.taskName} · {item.payload.percent_complete} % · {new Date(item.payload.client_created_at).toLocaleString(getIntlLocale())} · {item.files.length}{tr(" attachments")}</li>)}</ul></details><button disabled={!online || syncBusy} onClick={()=>void synchronize()}>{tr("Upload earlier reports")}</button></>}{syncMessage && <p role="alert">{syncMessage}</p>}</section>
+      <ProjectCreation key={session.user.id} userId={session.user.id} online={online} onCreated={(created, userId) => {
+        if (currentUser.current !== userId) return
+        setProjects(previous => [...previous, created].sort((a, b) => a.name.localeCompare(b.name)))
+        setLoadedProject('')
+        setProjectId(created.id)
+        if (field) selectWorkspace('control', false)
+        setModule('schedule')
+      }} />
       {!projects.length ? <p>{tr("Your account has no assigned project. Contact the project manager.")}</p> : <>
         <div className="project-bar"><label>{tr("Project")}<select disabled={!online} value={projectId} onChange={e => {setLoadedProject('');setProjectId(e.target.value);setModule(null)}}>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><button disabled={!online} onClick={() => reload().catch(e => setError(e.message))}>{tr("Refresh")}</button><span>{tr(roles[role])}</span></div>
         {role === 'pm' && <div className="workspace-switch" aria-label={tr("Workspace")}><button type="button" aria-pressed={field} disabled={syncBusy} onClick={() => !field && selectWorkspace('field')}>{tr("Field reporting")}</button><button type="button" aria-pressed={!field} disabled={syncBusy} onClick={() => field && selectWorkspace('control')}>{tr("Project Control")}</button></div>}
