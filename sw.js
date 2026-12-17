@@ -1,8 +1,8 @@
 
-const CACHE='project-progress-shell-41d4a4068160cdcd';
+const CACHE='project-progress-shell-5cd258c467a4846f';
 const BASE=new URL(self.registration.scope);
 const INDEX=new URL('index.html',BASE).href;
-const FILES=["assets/excelExport-liJr3dkf.js","assets/index-Cu5ITJnw.js","assets/index-DxiXhDI9.css","mpc-180.png"].map(name=>new URL(name,BASE).href);
+const FILES=["assets/excelExport-CRC8iyS9.js","assets/index-CRt77FSo.js","assets/index-DxiXhDI9.css","mpc-180.png"].map(name=>new URL(name,BASE).href);
 self.addEventListener('install', event => event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll([INDEX,...FILES]);await self.skipWaiting()})()));
 self.addEventListener('activate', event => event.waitUntil((async()=>{await Promise.all((await caches.keys()).filter(key=>key.startsWith('project-progress-shell-')&&key!==CACHE).map(key=>caches.delete(key)));await self.clients.claim()})()));
 self.addEventListener('message', event=>{
